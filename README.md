@@ -1,6 +1,6 @@
 # Zencontrol Home Assistant
 
-A Home Assistant custom integration for [zencontrol](https://zencontrol.com) application controllers over TPI Advanced.
+A Home Assistant custom integration for [zencontrol](https://zencontrol.com) application controllers over TPI Advanced. It is available directly from HACS, just search for `zencontrol`.
 
 ## Features
 
@@ -40,6 +40,12 @@ This integration builds on [`zencontrol-python`](https://github.com/sjwright/zen
 - Network reachability to the controller
 
 ## How to install
+
+### Install via HACS
+
+1. In HACS, search for zencontrol and install.
+4. Restart Home Assistant.
+5. Go to **Settings → Devices & services → Add integration → Zencontrol**.
 
 ### Install via HACS (custom repository)
 
