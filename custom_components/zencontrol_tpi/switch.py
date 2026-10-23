@@ -10,7 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from zencontrol import ZenSystemVariable
 
-from .entity import ZenControllerEntity, raise_command_failed
+from .entity import ZenControllerEntity, ensure_command_accepted, raise_command_failed
 from .hub import ZencontrolTpiConfigEntry, ZenHub
 from .sub_devices import sysvar_assignment_key
 
@@ -51,11 +51,11 @@ class ZenSystemVariableSwitchEntity(ZenControllerEntity, SwitchEntity):
     def update_value(self) -> None:
         """Called by ZenHub when the system variable changes."""
         self._attr_is_on = (self._sv.value or 0) != 0
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         try:
-            await self._sv.set_value(1)
+            ensure_command_accepted("turn on switch", await self._sv.set_value(1))
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -65,7 +65,7 @@ class ZenSystemVariableSwitchEntity(ZenControllerEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         try:
-            await self._sv.set_value(0)
+            ensure_command_accepted("turn off switch", await self._sv.set_value(0))
         except HomeAssistantError:
             raise
         except Exception as err:

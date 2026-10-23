@@ -67,6 +67,11 @@ class FakeZenControl:
         self.start = AsyncMock()
         self.aclose = AsyncMock()
         self.enrich_discovered = AsyncMock(side_effect=self._enrich_discovered)
+        # Source IP of each controller's latest routed event, keyed by name.
+        self.event_sources: dict[str, str] = {}
+
+    def event_source_for(self, ctrl: Any) -> str | None:
+        return self.event_sources.get(ctrl if isinstance(ctrl, str) else ctrl.name)
 
     def add_controller(
         self,

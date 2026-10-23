@@ -60,6 +60,20 @@ def raise_command_failed(action: str, err: BaseException) -> NoReturn:
     ) from err
 
 
+def ensure_command_accepted(action: str, result: bool | None) -> None:
+    """Raise when the controller rejected an entity command.
+
+    The library returns None for an ERROR / INVALID reply. False is not a
+    failure: the TPI spec has DALI control commands reply NO_ANSWER on success.
+    """
+    if result is None:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_rejected",
+            translation_placeholders={"action": action},
+        )
+
+
 def raise_unknown_option(kind: str, option: str) -> NoReturn:
     """Raise a translation-aware ServiceValidationError for an unknown option."""
     raise ServiceValidationError(
@@ -145,6 +159,16 @@ class ZenControllerEntity(Entity):
     def available(self) -> bool:
         """Return True when the hub listener and this controller are online."""
         return self._hub.is_controller_available(self._zen_ctrl)
+
+    def async_write_pushed_state(self) -> None:
+        """Write state pushed by a controller event, once HA has added the entity.
+
+        Events are enabled before the platforms add their entities, so one can
+        land between construction and add, when hass is still unset. The new
+        state is already in the _attr_ fields, so HA writes it on add.
+        """
+        if self.hass is not None:
+            self.async_write_ha_state()
 
     @property
     def device_info(self) -> DeviceInfo | None:

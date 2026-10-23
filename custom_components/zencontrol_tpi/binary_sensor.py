@@ -58,4 +58,4 @@ class ZenMotionSensorEntity(ZenControllerEntity, BinarySensorEntity):
     def update_occupied(self) -> None:
         """Called by ZenHub when a motion event is received."""
         self._attr_is_on = self._sensor.occupied
-        self.async_write_ha_state()
+        self.async_write_pushed_state()

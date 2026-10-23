@@ -182,6 +182,9 @@
     "command_failed": {
       "message": "Échec de {action} : {error}"
     },
+    "command_rejected": {
+      "message": "Le contrôleur zencontrol a refusé la commande : {action}"
+    },
     "not_connected": {
       "message": "Non connecté au contrôleur zencontrol : {error}"
     },
@@ -190,6 +193,15 @@
     },
     "cover_position_required": {
       "message": "La position du cover est requise"
+    },
+    "unsupported_colour": {
+      "message": "Cette lumière ne prend pas en charge la couleur demandée"
+    }
+  },
+  "issues": {
+    "mac_mismatch": {
+      "title": "{controller} signale une adresse MAC différente",
+      "description": "Le contrôleur à l'adresse {host} envoie des événements avec l'adresse MAC {observed_mac}, mais {controller} est configuré avec {configured_mac}. Les événements sont associés par adresse MAC, donc les mises à jour en direct de ce contrôleur sont ignorées.\n\nSi {observed_mac} est correcte, allez dans **Paramètres → Appareils et services → Zencontrol**, ouvrez le menu ⋮ de {controller}, choisissez **Reconfigurer** et saisissez-la. Si un autre contrôleur utilise désormais {host}, mettez à jour ou supprimez {controller}."
     }
   }
 }

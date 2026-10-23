@@ -182,6 +182,9 @@
     "command_failed": {
       "message": "{action} विफल: {error}"
     },
+    "command_rejected": {
+      "message": "zencontrol नियंत्रक ने कमांड अस्वीकार कर दिया: {action}"
+    },
     "not_connected": {
       "message": "zencontrol नियंत्रक से कनेक्ट नहीं है: {error}"
     },
@@ -190,6 +193,15 @@
     },
     "cover_position_required": {
       "message": "कवर स्थिति आवश्यक है"
+    },
+    "unsupported_colour": {
+      "message": "यह लाइट अनुरोधित रंग का समर्थन नहीं करती"
+    }
+  },
+  "issues": {
+    "mac_mismatch": {
+      "title": "{controller} एक अलग MAC पता बता रहा है",
+      "description": "{host} पर मौजूद नियंत्रक MAC पते {observed_mac} के साथ इवेंट भेज रहा है, लेकिन {controller} को {configured_mac} के साथ कॉन्फ़िगर किया गया है। इवेंट MAC पते से मिलाए जाते हैं, इसलिए इस नियंत्रक के लाइव अपडेट अनदेखे किए जा रहे हैं।\n\nयदि {observed_mac} सही है, तो **सेटिंग्स → डिवाइस और सेवाएँ → Zencontrol** पर जाएँ, {controller} का ⋮ मेनू खोलें, **पुनः कॉन्फ़िगर करें** चुनें और उसे दर्ज करें। यदि अब कोई दूसरा नियंत्रक {host} का उपयोग करता है, तो {controller} को अपडेट करें या हटाएँ।"
     }
   }
 }

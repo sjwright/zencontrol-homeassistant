@@ -18,6 +18,7 @@ from zencontrol import ZenBlind
 from .entity import (
     ZenControllerEntity,
     as_zen_controller,
+    ensure_command_accepted,
     raise_command_failed,
     raise_cover_position_required,
 )
@@ -75,7 +76,7 @@ class ZenBlindEntity(ZenControllerEntity, CoverEntity):
     def update_state(self) -> None:
         """Called by ZenHub when blind level changes."""
         self._apply_state()
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -91,7 +92,7 @@ class ZenBlindEntity(ZenControllerEntity, CoverEntity):
 
     async def async_open_cover(self, **kwargs: Any) -> None:
         try:
-            await self._blind.open()
+            ensure_command_accepted("open blind", await self._blind.open())
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -99,7 +100,7 @@ class ZenBlindEntity(ZenControllerEntity, CoverEntity):
 
     async def async_close_cover(self, **kwargs: Any) -> None:
         try:
-            await self._blind.close()
+            ensure_command_accepted("close blind", await self._blind.close())
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -107,7 +108,7 @@ class ZenBlindEntity(ZenControllerEntity, CoverEntity):
 
     async def async_stop_cover(self, **kwargs: Any) -> None:
         try:
-            await self._blind.stop()
+            ensure_command_accepted("stop blind", await self._blind.stop())
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -118,7 +119,7 @@ class ZenBlindEntity(ZenControllerEntity, CoverEntity):
         if position is None:
             raise_cover_position_required()
         try:
-            await self._blind.set_position(int(position))
+            ensure_command_accepted("set blind position", await self._blind.set_position(int(position)))
         except HomeAssistantError:
             raise
         except Exception as err:

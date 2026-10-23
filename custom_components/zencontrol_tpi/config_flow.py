@@ -7,15 +7,11 @@ single ZenControl runtime (see runtime.py / hub.py).
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import re
-import socket
 import time
-from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
-import getmac
 import zencontrol
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
@@ -65,6 +61,7 @@ from .discovery import (
 )
 from .entry_helpers import mac_is_configured
 from .manifest_store import build_manifest
+from .network import async_lookup_mac
 from .options_flow import (
     CTX_SUGGEST_SUB_DEVICES,
     ZencontrolTpiOptionsFlow,
@@ -168,45 +165,6 @@ def _controller_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
             ): bool,
         }
     )
-
-
-async def _async_discover_mac(hass: HomeAssistant, host: str) -> str | None:
-    """Resolve host and look up its MAC via ARP/neighbor discovery."""
-    host = host.strip()
-    if not host:
-        return None
-
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        try:
-            infos = await hass.async_add_executor_job(
-                socket.getaddrinfo,
-                host,
-                None,
-                socket.AF_UNSPEC,
-                socket.SOCK_DGRAM,
-            )
-        except OSError:
-            _LOGGER.debug("Could not resolve host %s for MAC lookup", host)
-            return None
-        if not infos:
-            return None
-        try:
-            ip = ipaddress.ip_address(infos[0][4][0])
-        except ValueError:
-            return None
-
-    params = {"ip": str(ip)} if ip.version == 4 else {"ip6": str(ip)}
-    try:
-        mac = await hass.async_add_executor_job(partial(getmac.get_mac_address, **params))
-    except Exception:
-        _LOGGER.debug("MAC lookup failed for %s", host, exc_info=True)
-        return None
-
-    if not mac or not normalize_mac_id(mac).strip("0"):
-        return None
-    return normalize_mac(mac)
 
 
 async def _test_connection(host: str, port: int, mac: str, label: str, *, tcp: bool = False) -> bool:
@@ -719,7 +677,7 @@ class ZencontrolTpiConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             mac = (user_input.get(CONF_MAC) or "").strip()
             if not mac:
-                discovered = await _async_discover_mac(self.hass, user_input[CONF_HOST])
+                discovered = await async_lookup_mac(self.hass, user_input[CONF_HOST])
                 if discovered:
                     defaults = {**defaults, CONF_MAC: discovered}
                     return self.async_show_form(
@@ -786,7 +744,7 @@ class ZencontrolTpiConfigFlow(ConfigFlow, domain=DOMAIN):
             if not host:
                 errors[CONF_HOST] = "invalid_host"
                 return None
-            discovered = await _async_discover_mac(self.hass, host)
+            discovered = await async_lookup_mac(self.hass, host)
             if discovered:
                 defaults.clear()
                 defaults.update({**user_input, CONF_MAC: discovered})

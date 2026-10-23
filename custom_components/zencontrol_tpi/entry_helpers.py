@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -25,6 +26,15 @@ def config_entry_for_mac(
             return entry
         for controller in controllers_from_entry_data(entry.data):
             if normalize_mac_id(str(controller.get(CONF_MAC, ""))) == mac_id:
+                return entry
+    return None
+
+
+def config_entry_for_host(hass: HomeAssistant, host: str) -> ConfigEntry | None:
+    """Find the entry whose controller is configured at this exact host string."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        for controller in controllers_from_entry_data(entry.data):
+            if str(controller.get(CONF_HOST, "")).strip() == host:
                 return entry
     return None
 

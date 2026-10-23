@@ -182,6 +182,9 @@
     "command_failed": {
       "message": "Kunde inte utföra {action}: {error}"
     },
+    "command_rejected": {
+      "message": "zencontrol-styrenheten avvisade kommandot: {action}"
+    },
     "not_connected": {
       "message": "Inte ansluten till zencontrol-styrenhet: {error}"
     },
@@ -190,6 +193,15 @@
     },
     "cover_position_required": {
       "message": "Cover-position krävs"
+    },
+    "unsupported_colour": {
+      "message": "Den här lampan stöder inte den begärda färgen"
+    }
+  },
+  "issues": {
+    "mac_mismatch": {
+      "title": "{controller} rapporterar en annan MAC-adress",
+      "description": "Styrenheten på {host} skickar händelser med MAC-adressen {observed_mac}, men {controller} är konfigurerad med {configured_mac}. Händelser matchas på MAC-adress, så den här styrenhetens liveuppdateringar ignoreras.\n\nOm {observed_mac} är korrekt, gå till **Inställningar → Enheter och tjänster → Zencontrol**, öppna ⋮-menyn för {controller}, välj **Konfigurera om** och ange den. Om en annan styrenhet nu använder {host}, uppdatera eller ta bort {controller}."
     }
   }
 }

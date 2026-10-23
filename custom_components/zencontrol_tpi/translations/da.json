@@ -182,6 +182,9 @@
     "command_failed": {
       "message": "Kunne ikke {action}: {error}"
     },
+    "command_rejected": {
+      "message": "zencontrol-controlleren afviste kommandoen: {action}"
+    },
     "not_connected": {
       "message": "Ikke forbundet til zencontrol-controller: {error}"
     },
@@ -190,6 +193,15 @@
     },
     "cover_position_required": {
       "message": "Cover-position er påkrævet"
+    },
+    "unsupported_colour": {
+      "message": "Dette lys understøtter ikke den ønskede farve"
+    }
+  },
+  "issues": {
+    "mac_mismatch": {
+      "title": "{controller} rapporterer en anden MAC-adresse",
+      "description": "Controlleren på {host} sender hændelser med MAC-adressen {observed_mac}, men {controller} er konfigureret med {configured_mac}. Hændelser matches på MAC-adresse, så denne controllers live-opdateringer ignoreres.\n\nHvis {observed_mac} er korrekt, så gå til **Indstillinger → Enheder og tjenester → Zencontrol**, åbn ⋮-menuen for {controller}, vælg **Omkonfigurer** og indtast den. Hvis en anden controller nu bruger {host}, så opdater eller fjern {controller}."
     }
   }
 }

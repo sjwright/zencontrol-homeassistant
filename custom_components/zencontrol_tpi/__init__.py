@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 from .const import (
     CONF_CONTROLLERS,
@@ -30,7 +31,7 @@ from .hub import (
     pop_force_full_discovery,
 )
 from .manifest_store import DiscoveryManifestStore
-from .runtime import SharedZenRuntime
+from .runtime import SharedZenRuntime, mac_mismatch_issue_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,6 +41,8 @@ __all__ = ["ZencontrolTpiConfigEntry", "entry_data_for_controller"]
 async def async_setup_entry(hass: HomeAssistant, entry: ZencontrolTpiConfigEntry) -> bool:
     """Set up zencontrol-tpi from a config entry."""
     force_full_discovery = pop_force_full_discovery(entry.entry_id)
+    # Recreated by the runtime if this entry's host still reports another MAC.
+    ir.async_delete_issue(hass, DOMAIN, mac_mismatch_issue_id(entry.entry_id))
 
     runtime = SharedZenRuntime.async_get_or_create(hass)
     hub = ZenHub(hass, entry, runtime, force_full_discovery=force_full_discovery)
@@ -79,6 +82,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ZencontrolTpiConfigEntr
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete persisted discovery manifest when the config entry is removed."""
     await DiscoveryManifestStore(hass, entry.entry_id).async_remove()
+    ir.async_delete_issue(hass, DOMAIN, mac_mismatch_issue_id(entry.entry_id))
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

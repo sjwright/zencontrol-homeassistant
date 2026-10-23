@@ -10,6 +10,8 @@ from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.zencontrol_tpi.config_flow import (
@@ -187,7 +189,7 @@ async def test_manual_discovers_mac_then_creates(
     """Blank MAC triggers ARP lookup, then a second submit creates the entry."""
     result = await _start_manual(hass)
     with patch(
-        "custom_components.zencontrol_tpi.config_flow._async_discover_mac",
+        "custom_components.zencontrol_tpi.config_flow.async_lookup_mac",
         new_callable=AsyncMock,
         return_value=MAC,
     ):
@@ -211,7 +213,7 @@ async def test_manual_mac_not_found(hass: HomeAssistant) -> None:
     """Blank MAC with failed ARP lookup asks the user to enter it."""
     result = await _start_manual(hass)
     with patch(
-        "custom_components.zencontrol_tpi.config_flow._async_discover_mac",
+        "custom_components.zencontrol_tpi.config_flow.async_lookup_mac",
         new_callable=AsyncMock,
         return_value=None,
     ):
@@ -591,3 +593,59 @@ async def test_options_suggest_from_setup(hass: HomeAssistant) -> None:
         result["flow_id"], {"next_step_id": "finish_setup"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def _open_reconfigure_sub_device(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "subdev_kitchen"}
+    )
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "reconfigure_sub_device"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("device_area", "expected_area"),
+    [
+        # The device still has the area options set: clearing it in options clears it.
+        ("kitchen_area", None),
+        # The user moved the device on its own page since: leave that alone.
+        ("other_area", "other_area"),
+    ],
+)
+async def test_options_clearing_sub_device_area(
+    hass: HomeAssistant, device_area: str, expected_area: str | None
+) -> None:
+    """Removing a sub-device's area in options is possible and is applied to the device."""
+    area_registry = ar.async_get(hass)
+    kitchen = area_registry.async_create("Kitchen area")
+    other = area_registry.async_create("Other area")
+    area_ids = {"kitchen_area": kitchen.id, "other_area": other.id}
+
+    ctrl_cfg = controller_config(
+        sub_devices=[
+            {"id": "kitchen", "name": "Kitchen", "prefixes": ["Kitchen"], "area_id": kitchen.id}
+        ]
+    )
+    entry = _entry_with_runtime(hass, entry_data(ctrl_cfg))
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"{MAC}:sub:kitchen")},
+    )
+    dr.async_get(hass).async_update_device(device.id, area_id=area_ids[device_area])
+
+    result = await _open_reconfigure_sub_device(hass, entry)
+    assert result["step_id"] == "reconfigure_sub_device"
+    # The current area is a suggestion, not a default the frontend cannot clear.
+    area_key = next(key for key in result["data_schema"].schema if key == "area_id")
+    assert area_key.description == {"suggested_value": kitchen.id}
+
+    # A cleared selector is omitted from the submitted form.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_PREFIXES: "Kitchen"}
+    )
+    assert result["step_id"] == "controller"
+    assert "area_id" not in entry.data[CONF_CONTROLLERS][0][CONF_SUB_DEVICES][0]
+    expected = area_ids[expected_area] if expected_area else None
+    assert dr.async_get(hass).async_get(device.id).area_id == expected

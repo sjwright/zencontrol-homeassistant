@@ -60,7 +60,7 @@ from .manifest_store import (
     load_entities_from_manifest,
 )
 from .rate_limiter import RateLimiter
-from .runtime import SharedZenRuntime
+from .runtime import RuntimeClosedError, SharedZenRuntime
 from .sub_devices import (
     SubDeviceDef,
     absolute_input_assignment_key,
@@ -297,7 +297,9 @@ class ZenHub:
                     ),
                     via_device_id=parent_device_entry.id,
                 )
-                if device_entry.area_id != sub_device_definition.area_id:
+                # Only a configured area is enforced; otherwise keep whatever the
+                # user picked on the device page.
+                if sub_device_definition.area_id and device_entry.area_id != sub_device_definition.area_id:
                     device_registry.async_update_device(device_entry.id, area_id=sub_device_definition.area_id)
 
         updated_entity_count = 0
@@ -535,7 +537,13 @@ class ZenHub:
         if not ctrl_cfg:
             raise ConfigEntryError("Config entry has no controller")
 
-        self.controller = await self.runtime.async_attach(self, ctrl_cfg)
+        try:
+            self.controller = await self.runtime.async_attach(self, ctrl_cfg)
+        except RuntimeClosedError:
+            # Closing removed the old runtime from hass.data, so this creates
+            # a fresh one.
+            self.runtime = SharedZenRuntime.async_get_or_create(self.hass)
+            self.controller = await self.runtime.async_attach(self, ctrl_cfg)
         self._attached = True
         self.set_controller_status(CONTROLLER_STATUS_UNREACHABLE)
 
@@ -552,13 +560,13 @@ class ZenHub:
             await self._discover_entities()
             self.sync_device_assignments()
             await self._refresh_light_states()
-            # Events must not be enabled until the controller is ready. If the
-            # shared listener is already up (another entry), configure now;
-            # otherwise zen.start() configures all controllers on first attach.
-            already_started = self.runtime.started
+            # Events must not be enabled until the controller is ready. Always
+            # configure after ensuring the listener: another entry may be inside
+            # zen.start() having already bound the controllers it knew about, so
+            # a "not started yet" snapshot cannot prove this one was included.
+            # Configuring is idempotent (re-arms an existing binding).
             await self.runtime.async_ensure_started()
-            if already_started:
-                await self.runtime.async_configure_controller_events(self.controller)
+            await self.runtime.async_configure_controller_events(self.controller)
             # Platforms construct entities with live device_info; devices were
             # synced above so HA associates them without post-add registry moves.
             await self._notify_discovery_complete()
@@ -712,8 +720,11 @@ class ZenHub:
                 continue
             seen_sv.add(key)
             coros.append(sv.refresh_state_from_controller())
+        # The active profile can change while the listener is down.
+        if self.controller is not None and self.profiles:
+            coros.append(self.controller.refresh_state_from_controller())
         if coros:
-            _LOGGER.debug("Refreshing state for %d lights/fans/blinds/groups/sysvars", len(coros))
+            _LOGGER.debug("Refreshing state for %d lights/fans/blinds/groups/sysvars/profile", len(coros))
             results = await self._rate_limiter.execute_batch(coros, return_exceptions=True)
             for result in results:
                 if isinstance(result, Exception):

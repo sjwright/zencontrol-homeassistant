@@ -182,6 +182,9 @@
     "command_failed": {
       "message": "{action} 失败：{error}"
     },
+    "command_rejected": {
+      "message": "zencontrol 控制器拒绝了命令：{action}"
+    },
     "not_connected": {
       "message": "未连接到 zencontrol 控制器：{error}"
     },
@@ -190,6 +193,15 @@
     },
     "cover_position_required": {
       "message": "需要提供窗帘位置"
+    },
+    "unsupported_colour": {
+      "message": "此灯不支持所请求的颜色"
+    }
+  },
+  "issues": {
+    "mac_mismatch": {
+      "title": "{controller} 报告了不同的 MAC 地址",
+      "description": "{host} 上的控制器以 MAC 地址 {observed_mac} 发送事件，但 {controller} 配置的是 {configured_mac}。事件按 MAC 地址匹配，因此该控制器的实时更新被忽略。\n\n如果 {observed_mac} 正确，请前往 **设置 → 设备与服务 → Zencontrol**，打开 {controller} 的 ⋮ 菜单，选择 **重新配置** 并输入该地址。如果现在有另一个控制器使用 {host}，请更新或删除 {controller}。"
     }
   }
 }

@@ -81,8 +81,7 @@ class ZenControllerStatusSensor(ZenControllerEntity, SensorEntity):
     def update_status(self, status: str) -> None:
         """Called by ZenHub when controller runtime status changes."""
         del status  # value is read live from the hub
-        if self.entity_id:
-            self.async_write_ha_state()
+        self.async_write_pushed_state()
 
 
 class ZenSystemVariableSensorEntity(ZenControllerEntity, SensorEntity):
@@ -109,7 +108,7 @@ class ZenSystemVariableSensorEntity(ZenControllerEntity, SensorEntity):
     def update_value(self) -> None:
         """Called by ZenHub when the system variable changes."""
         self._attr_native_value = self._sv.value
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
 
 class ZenAbsoluteInputSensorEntity(ZenControllerEntity, SensorEntity):
@@ -135,4 +134,4 @@ class ZenAbsoluteInputSensorEntity(ZenControllerEntity, SensorEntity):
     def update_value(self) -> None:
         """Called by ZenHub when an absolute-input event is received."""
         self._attr_native_value = self._input.value
-        self.async_write_ha_state()
+        self.async_write_pushed_state()

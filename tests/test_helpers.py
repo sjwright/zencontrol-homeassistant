@@ -16,6 +16,7 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntityFeature,
 )
+from homeassistant.exceptions import ServiceValidationError
 from zencontrol import ZenRgbColour, ZenTcColour, ZenXyColour
 
 from custom_components.zencontrol_tpi.config_flow import (
@@ -162,6 +163,9 @@ async def test_colour_only_uses_no_change_arc_level() -> None:
     calls: list[dict[str, object]] = []
 
     class _Target:
+        def supports_colour(self, colour: object) -> bool:
+            return True
+
         async def set(self, **kwargs: object) -> None:
             calls.append(kwargs)
 
@@ -206,8 +210,12 @@ def test_transition_seconds_from_kwargs() -> None:
 
 
 class _FadeTarget:
-    def __init__(self) -> None:
+    def __init__(self, *, colour_supported: bool = True) -> None:
         self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+        self.colour_supported = colour_supported
+
+    def supports_colour(self, colour: object) -> bool:
+        return self.colour_supported
 
     async def set(self, **kwargs: object) -> None:
         self.calls.append(("set", (), kwargs))
@@ -315,3 +323,14 @@ async def test_connection_probe_accepts_booting_controller(startup: bool | None,
         assert await _test_connection("10.0.0.1", 5108, "AA:BB:CC:DD:EE:01", "House", tcp=True) is expected
 
     assert zen.add_controller.call_args.kwargs["tcp"] is True
+
+
+@pytest.mark.asyncio
+async def test_unsupported_colour_is_refused_not_silently_dropped() -> None:
+    """The library returns False without sending a colour the target cannot render."""
+    target = _FadeTarget(colour_supported=False)
+    colour = _colour_from_turn_on_kwargs({ATTR_XY_COLOR: (0.3, 0.4)})
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await _async_set_level_or_colour(target, brightness=None, colour=colour)
+    assert exc_info.value.translation_key == "unsupported_colour"
+    assert target.calls == []

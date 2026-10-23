@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+import time
+from typing import TYPE_CHECKING, Any, cast
 
 import zencontrol
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from zencontrol import (
     DiscoveredController,
     ZenAbsoluteInput,
@@ -27,16 +31,20 @@ from .const import (
     CONF_LABEL,
     CONF_MAC,
     CONF_NAME,
+    CONTROLLER_STATUS_UNREACHABLE,
     DEFAULT_PORT,
     DOMAIN,
     ControllerConfig,
+    controller_from_entry_data,
     controller_tcp,
     controller_unicast,
+    entry_data_for_controller,
     normalize_mac,
     normalize_mac_id,
 )
 from .entity import as_zen_controller
-from .entry_helpers import mac_is_configured
+from .entry_helpers import config_entry_for_host, config_entry_for_mac, mac_is_configured
+from .network import async_lookup_mac, is_ip_address
 
 if TYPE_CHECKING:
     from .hub import ZenHub
@@ -44,6 +52,19 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 DATA_RUNTIME = "runtime"
+
+# Keepalive reports an unreachable controller every 30 s; check a candidate new
+# address (ARP lookup, warning) at most this often.
+MOVE_RECHECK_SECONDS = 600.0
+
+
+def mac_mismatch_issue_id(entry_id: str) -> str:
+    """Repair issue raised when a configured host reports a different MAC."""
+    return f"mac_mismatch_{entry_id}"
+
+
+class RuntimeClosedError(HomeAssistantError):
+    """The shared runtime was closed while an entry waited to attach."""
 
 
 def async_get_runtime(hass: HomeAssistant) -> SharedZenRuntime | None:
@@ -70,6 +91,8 @@ class SharedZenRuntime:
         self._stopping = False
         self._start_lock = asyncio.Lock()
         self._attach_lock = asyncio.Lock()
+        # (entry_id, new host) -> monotonic time of the last move check.
+        self._move_checks: dict[tuple[str, str], float] = {}
 
         self.zen.callbacks.on_connect = self._on_connect
         self.zen.callbacks.on_disconnect = self._on_disconnect
@@ -124,6 +147,10 @@ class SharedZenRuntime:
     ) -> ZenController:
         """Register a controller for this hub and return the ZenController."""
         async with self._attach_lock:
+            # The last entry's detach closes the runtime under this lock; an
+            # attach queued behind it must not bind to the closed client.
+            if self._stopping:
+                raise RuntimeClosedError("Shared zencontrol runtime is closed")
             entry_id = hub.entry.entry_id
             if entry_id in self._hubs_by_entry:
                 raise HomeAssistantError(f"Config entry {entry_id} is already attached to the runtime")
@@ -170,9 +197,13 @@ class SharedZenRuntime:
         if not self._started or ctrl is None:
             return
         try:
-            await self.zen.configure_controller_events(ctrl)
+            configured = await self.zen.configure_controller_events(ctrl)
         except Exception as err:
             raise HomeAssistantError(f"Failed to enable TPI events for {ctrl.label}") from err
+        if not configured:
+            # The keepalive only re-asserts existing bindings, so an unbound
+            # controller would stay deaf to events; retry the entry instead.
+            raise ConfigEntryNotReady(f"Failed to enable TPI events for {ctrl.label}")
 
     async def async_detach(self, entry_id: str) -> None:
         """Unregister a hub; close the client when no entries remain."""
@@ -286,9 +317,16 @@ class SharedZenRuntime:
     async def _on_controller_status(self, ctrl: Any, status: str) -> None:
         # zencontrol-python 1.0.0 typed this Protocol against api.ZenController;
         # runtime always passes the interface subclass.
-        hub = self.hub_for_controller(as_zen_controller(ctrl))
+        zen_ctrl = as_zen_controller(ctrl)
+        hub = self.hub_for_controller(zen_ctrl)
         if hub is not None:
             await hub.handle_controller_status(status)
+            if status == CONTROLLER_STATUS_UNREACHABLE and zen_ctrl.mac:
+                # Events route by MAC, so a controller on a new DHCP lease keeps
+                # delivering them while commands to the old host time out.
+                source = self.zen.event_source_for(zen_ctrl)
+                if source:
+                    self._schedule_follow_move(hub.entry, normalize_mac(str(zen_ctrl.mac)), source)
 
     async def _on_light_change(self, *, light: ZenLight) -> None:
         hub = self.hub_for_controller(as_zen_controller(light.address.ctrl))
@@ -361,13 +399,92 @@ class SharedZenRuntime:
         mac_n = normalize_mac(str(mac))
         mac_id = normalize_mac_id(mac_n)
 
-        if mac_is_configured(self.hass, mac_id):
+        if (entry := config_entry_for_mac(self.hass, mac_id)) is not None:
+            # Attached controllers route by MAC and never land here, so this one
+            # is detached (e.g. retrying setup) and may be at a new address.
+            self._schedule_follow_move(entry, mac_n, str(host))
             return
         if mac_id in self._hubs_by_mac:
+            return
+        if (entry := config_entry_for_host(self.hass, str(host))) is not None:
+            # A configured host speaking with an unknown MAC is almost always a
+            # mistyped MAC (its events are being dropped), not a new controller.
+            self._report_mac_mismatch(entry, observed_mac=mac_n, host=str(host))
             return
 
         # Identity-only callback must not await command queries on the consumer.
         self.hass.async_create_task(self._async_offer_discovered(discovered))
+
+    def _schedule_follow_move(self, entry: ConfigEntry, mac: str, new_host: str) -> None:
+        """Check whether a configured controller has moved to new_host."""
+        ctrl_cfg = controller_from_entry_data(entry.data)
+        if ctrl_cfg is None or entry.disabled_by is not None:
+            return
+        old_host = str(ctrl_cfg.get(CONF_HOST, "")).strip()
+        # A hostname follows DNS; only an IP address entered by hand goes stale.
+        if new_host == old_host or not is_ip_address(old_host):
+            return
+        key = (entry.entry_id, new_host)
+        now = time.monotonic()
+        last = self._move_checks.get(key)
+        if last is not None and now - last < MOVE_RECHECK_SECONDS:
+            return
+        self._move_checks[key] = now
+        self.hass.async_create_task(self._async_follow_move(entry, mac, old_host, new_host))
+
+    async def _async_follow_move(self, entry: ConfigEntry, mac: str, old_host: str, new_host: str) -> None:
+        """Point the entry at new_host once ARP confirms the controller's MAC there.
+
+        Event packets carry a MAC anyone on the LAN can forge, so they only
+        nominate the new address; ARP must agree before commands are redirected.
+        """
+        arp_mac = await async_lookup_mac(self.hass, new_host)
+        if arp_mac is None or normalize_mac_id(arp_mac) != normalize_mac_id(mac):
+            _LOGGER.warning(
+                "Controller %s (%s) is sending events from %s instead of %s, but ARP could not "
+                "confirm its MAC there (found %s). Use Reconfigure if it has moved",
+                entry.title,
+                mac,
+                new_host,
+                old_host,
+                arp_mac,
+            )
+            return
+        ctrl_cfg = controller_from_entry_data(entry.data)
+        if ctrl_cfg is None or str(ctrl_cfg.get(CONF_HOST, "")).strip() != old_host:
+            return  # Reconfigured meanwhile.
+        _LOGGER.warning("Controller %s (%s) moved from %s to %s; updating its address", entry.title, mac, old_host, new_host)
+        updated = cast(ControllerConfig, {**ctrl_cfg, CONF_HOST: new_host})
+        self.hass.config_entries.async_update_entry(entry, data=entry_data_for_controller(updated))
+        self.hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    def _report_mac_mismatch(self, entry: ConfigEntry, *, observed_mac: str, host: str) -> None:
+        """Raise a repair: events from this entry's host carry a different MAC."""
+        ctrl_cfg = controller_from_entry_data(entry.data)
+        if ctrl_cfg is None:
+            return
+        configured_mac = normalize_mac(str(ctrl_cfg.get(CONF_MAC, "")))
+        _LOGGER.warning(
+            "Controller %s at %s sends events as MAC %s, but is configured as %s; its events are being ignored",
+            entry.title,
+            host,
+            observed_mac,
+            configured_mac,
+        )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            mac_mismatch_issue_id(entry.entry_id),
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="mac_mismatch",
+            translation_placeholders={
+                "controller": entry.title,
+                "host": host,
+                "configured_mac": configured_mac,
+                "observed_mac": observed_mac,
+            },
+        )
 
     async def _async_offer_discovered(self, discovered: DiscoveredController) -> None:
         """Probe controller label, then start a discovery config flow."""

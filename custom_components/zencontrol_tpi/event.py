@@ -55,4 +55,4 @@ class ZenButtonEntity(ZenControllerEntity, EventEntity):
     def trigger_event(self, event_type: str) -> None:
         """Called by ZenHub when a button press event is received."""
         self._trigger_event(event_type)
-        self.async_write_ha_state()
+        self.async_write_pushed_state()

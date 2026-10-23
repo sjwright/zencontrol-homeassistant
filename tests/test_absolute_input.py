@@ -89,6 +89,7 @@ def test_absolute_input_sensor_update_value() -> None:
     hub.register_absolute_input_entity.assert_called_once_with(zen_input, entity)
 
     entity.entity_id = "sensor.kitchen_dial"
+    entity.hass = MagicMock()  # added to HA
     entity.async_write_ha_state = MagicMock()
     zen_input.value = 0x1234
     entity.update_value()

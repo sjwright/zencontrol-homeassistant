@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from zencontrol import DiscoveredController
 
 from custom_components.zencontrol_tpi.const import (
@@ -20,6 +21,7 @@ from custom_components.zencontrol_tpi.const import (
 from custom_components.zencontrol_tpi.hub import ZenHub
 from custom_components.zencontrol_tpi.runtime import (
     DATA_RUNTIME,
+    RuntimeClosedError,
     SharedZenRuntime,
 )
 from tests.fakes import FakeHub, FakeZenControl
@@ -230,3 +232,56 @@ async def test_runtime_connect_continues_after_hub_failure() -> None:
 
         first.handle_listener_connect.assert_awaited_once()
         second.handle_listener_connect.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_attach_queued_behind_last_detach_moves_to_fresh_runtime() -> None:
+    """An entry that grabbed the runtime before it closed must not bind to it."""
+    hass = _hass()
+    old_zen, new_zen = FakeZenControl(), FakeZenControl()
+
+    with patch(
+        "custom_components.zencontrol_tpi.runtime.zencontrol.ZenControl",
+        side_effect=[old_zen, new_zen],
+    ):
+        old_runtime = SharedZenRuntime.async_get_or_create(hass)
+        await old_runtime.async_attach(cast(ZenHub, FakeHub(entry_id="entry-a")), _ctrl_cfg())
+        await old_runtime.async_detach("entry-a")
+        with pytest.raises(RuntimeClosedError):
+            await old_runtime.async_attach(cast(ZenHub, FakeHub(entry_id="entry-b")), _ctrl_cfg())
+
+        entry = MagicMock(entry_id="entry-b", data={"controllers": [_ctrl_cfg()]})
+        with patch.object(ZenHub, "__init__", lambda self, *a, **k: None):
+            hub = ZenHub.__new__(ZenHub)
+        hass.bus = MagicMock()
+        hub.hass = hass
+        hub.entry = entry
+        hub.runtime = old_runtime
+        hub._controller_status = "unreachable"
+        hub._status_entity = None
+        hub._entities = {}
+        await hub.async_setup()
+
+    assert hub.runtime is not old_runtime
+    assert hass.data[DOMAIN][DATA_RUNTIME] is hub.runtime
+    assert hub.controller is new_zen.controllers[0]
+    # The closed runtime's client never received the second controller.
+    assert len(old_zen.add_controller_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_configure_events_failure_retries_setup() -> None:
+    """A controller left without an event binding would never get live updates."""
+    hass = _hass()
+    fake_zen = FakeZenControl()
+    fake_zen.configure_controller_events = AsyncMock(return_value=False)
+
+    with patch(
+        "custom_components.zencontrol_tpi.runtime.zencontrol.ZenControl",
+        return_value=fake_zen,
+    ):
+        runtime = SharedZenRuntime.async_get_or_create(hass)
+        ctrl = await runtime.async_attach(cast(ZenHub, FakeHub()), _ctrl_cfg())
+        await runtime.async_ensure_started()
+        with pytest.raises(ConfigEntryNotReady):
+            await runtime.async_configure_controller_events(cast(Any, ctrl))

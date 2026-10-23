@@ -310,3 +310,32 @@ def test_sync_continues_when_one_entity_update_fails() -> None:
         hub.sync_device_assignments()
 
     assert entity_registry.async_update_entity.call_count == 2
+
+
+def _sync_sub_device_area(configured_area: str | None, device_area: str | None) -> MagicMock:
+    """Sync one sub-device whose registry device sits in device_area."""
+    ctrl = SimpleNamespace(name="house", mac="AA:BB:CC:DD:EE:FF", label="House", version=None)
+    sub_device: dict[str, Any] = {"id": "kitchen", "name": "Kitchen", "prefixes": ["Kitchen"]}
+    if configured_area:
+        sub_device["area_id"] = configured_area
+    hub = _make_hub(
+        controllers_cfg=[{"name": "house", CONF_SUB_DEVICES: [sub_device]}],
+        controllers=[ctrl],
+    )
+    device_registry = MagicMock()
+    device_registry.async_get_or_create.side_effect = lambda **kwargs: SimpleNamespace(
+        id="dev", area_id=device_area, identifiers=kwargs["identifiers"]
+    )
+    with _patched_registries(device_registry, MagicMock()):
+        hub.sync_device_assignments()
+    return device_registry
+
+
+def test_sync_keeps_area_set_on_device_page_when_none_configured() -> None:
+    device_registry = _sync_sub_device_area(None, "user_area")
+    device_registry.async_update_device.assert_not_called()
+
+
+def test_sync_applies_configured_sub_device_area() -> None:
+    device_registry = _sync_sub_device_area("kitchen", "user_area")
+    device_registry.async_update_device.assert_called_once_with("dev", area_id="kitchen")

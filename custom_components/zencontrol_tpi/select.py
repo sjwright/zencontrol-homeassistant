@@ -13,6 +13,7 @@ from .const import SCENE_NONE, SCENE_OFF
 from .entity import (
     ZenControllerEntity,
     as_zen_controller,
+    ensure_command_accepted,
     raise_command_failed,
     raise_unknown_option,
 )
@@ -81,13 +82,15 @@ class ZenProfileSelectEntity(ZenControllerEntity, SelectEntity):
     def update_current_option(self) -> None:
         """Called by ZenHub when the controller profile changes."""
         self._attr_current_option = self._current_option_from_ctrl()
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
     async def async_select_option(self, option: str) -> None:
         if option not in self._profiles:
             raise_unknown_option("profile", option)
         try:
-            await self._profiles[option].select()
+            # select() collapses the reply to a bool; profile changes reply OK,
+            # so False here is an ERROR reply.
+            ensure_command_accepted("switch profile", await self._profiles[option].select() or None)
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -123,12 +126,14 @@ class ZenGroupSceneSelectEntity(ZenControllerEntity, SelectEntity):
             label = self._group.get_scene_label_from_number(self._group.scene)
             if label is not None:
                 return label
+        if self._group.level == 0:
+            return SCENE_OFF
         return SCENE_NONE
 
     def update_current_option(self) -> None:
         """Called by ZenHub when the group scene/level changes."""
         self._attr_current_option = self._current_option_from_group()
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
     async def async_select_option(self, option: str) -> None:
         if option not in self._attr_options:
@@ -140,9 +145,9 @@ class ZenGroupSceneSelectEntity(ZenControllerEntity, SelectEntity):
             return
         try:
             if option == SCENE_OFF:
-                await self._group.off(fade=True)
+                ensure_command_accepted("turn off group", await self._group.off(fade=True))
             else:
-                await self._group.set_scene(option, fade=True)
+                ensure_command_accepted("recall scene", await self._group.set_scene(option, fade=True))
         except HomeAssistantError:
             raise
         except Exception as err:

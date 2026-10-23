@@ -182,6 +182,9 @@
     "command_failed": {
       "message": "Failed to {action}: {error}"
     },
+    "command_rejected": {
+      "message": "The zencontrol controller rejected the command to {action}"
+    },
     "not_connected": {
       "message": "Not connected to zencontrol controller: {error}"
     },
@@ -190,6 +193,15 @@
     },
     "cover_position_required": {
       "message": "Cover position is required"
+    },
+    "unsupported_colour": {
+      "message": "This light does not support the requested colour"
+    }
+  },
+  "issues": {
+    "mac_mismatch": {
+      "title": "{controller} reports a different MAC address",
+      "description": "The controller at {host} sends events as MAC address {observed_mac}, but {controller} is configured with {configured_mac}. Events are matched by MAC address, so this controller's live updates are being ignored.\n\nIf {observed_mac} is correct, go to **Settings \u2192 Devices & services \u2192 Zencontrol**, open the \u22ee menu on {controller}, choose **Reconfigure** and enter it. If a different controller now uses {host}, update or remove {controller}."
     }
   }
 }

@@ -17,7 +17,7 @@ from homeassistant.components.light import (
     LightEntityFeature,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from zencontrol import (
     ZenColour,
@@ -29,8 +29,8 @@ from zencontrol import (
     ZenXyColour,
 )
 
-from .const import arc_to_brightness, brightness_to_arc
-from .entity import ZenControllerEntity, as_zen_controller, raise_command_failed
+from .const import DOMAIN, arc_to_brightness, brightness_to_arc
+from .entity import ZenControllerEntity, as_zen_controller, ensure_command_accepted, raise_command_failed
 from .hub import ZencontrolTpiConfigEntry, ZenHub
 from .sub_devices import group_assignment_key, light_assignment_key
 
@@ -197,12 +197,11 @@ def _transition_seconds(kwargs: dict[str, Any]) -> int | None:
     return round(float(transition))
 
 
-async def _async_turn_off(target: ZenControlGear, *, transition: int | None) -> None:
+async def _async_turn_off(target: ZenControlGear, *, transition: int | None) -> bool | None:
     """Turn off with default DALI fade, or an explicit custom fade duration."""
     if transition is not None:
-        await target.dali_custom_fade(0, transition)
-    else:
-        await target.off(fade=True)
+        return await target.dali_custom_fade(0, transition)
+    return await target.off(fade=True)
 
 
 async def _async_set_level_or_colour(
@@ -211,7 +210,7 @@ async def _async_set_level_or_colour(
     brightness: int | None,
     colour: ZenColour | None,
     transition: int | None = None,
-) -> None:
+) -> bool | None:
     """Apply brightness/colour to a ZenLight or ZenGroup, or just turn on.
 
     Colour-only commands use level 255 (0xFF) - TPI "no arc change" - matching
@@ -221,22 +220,27 @@ async def _async_set_level_or_colour(
     Without an explicit transition, use the fixture's configured DALI fade
     (fade=True). When HA supplies transition, brightness changes use
     dali_custom_fade() instead. Colour commands keep the default fade.
+
+    Returns the library command result (None when the controller rejected it).
     """
     if brightness == 0:
-        await _async_turn_off(target, transition=transition)
-        return
+        return await _async_turn_off(target, transition=transition)
 
     arc = brightness_to_arc(brightness) if brightness is not None else None
     if colour is not None:
+        # The library silently drops a colour the target cannot render.
+        if not target.supports_colour(colour):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_colour",
+            )
         # 255 = mask / no change when paired with a colour command
-        await target.set(level=arc if arc is not None else 255, colour=colour, fade=True)
-    elif arc is not None:
+        return await target.set(level=arc if arc is not None else 255, colour=colour, fade=True)
+    if arc is not None:
         if transition is not None:
-            await target.dali_custom_fade(arc, transition)
-        else:
-            await target.set(level=arc, fade=True)
-    else:
-        await target.on(fade=True)
+            return await target.dali_custom_fade(arc, transition)
+        return await target.set(level=arc, fade=True)
+    return await target.on(fade=True)
 
 
 # ---------------------------------------------------------------------------
@@ -284,16 +288,17 @@ class ZenLightEntity(ZenControllerEntity, LightEntity):
     def update_state(self) -> None:
         """Called by ZenHub when light level/colour changes."""
         self._apply_state()
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         try:
-            await _async_set_level_or_colour(
+            result = await _async_set_level_or_colour(
                 self._light,
                 brightness=kwargs.get(ATTR_BRIGHTNESS),
                 colour=_colour_from_turn_on_kwargs(kwargs),
                 transition=_transition_seconds(kwargs),
             )
+            ensure_command_accepted("turn on light", result)
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -301,7 +306,8 @@ class ZenLightEntity(ZenControllerEntity, LightEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         try:
-            await _async_turn_off(self._light, transition=_transition_seconds(kwargs))
+            result = await _async_turn_off(self._light, transition=_transition_seconds(kwargs))
+            ensure_command_accepted("turn off light", result)
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -341,10 +347,13 @@ class ZenGroupEntity(ZenControllerEntity, LightEntity):
         modes: set[ColorMode] = set()
         for light in zen_group.lights:
             modes |= _build_supported_modes(light.features)
-        # Remove BRIGHTNESS if any color mode is present (HA constraint)
-        if modes - {ColorMode.BRIGHTNESS, ColorMode.ONOFF}:
-            modes.discard(ColorMode.BRIGHTNESS)
+        # HA only allows ONOFF or BRIGHTNESS as the sole mode. A group mixing
+        # relay-only and dimmable members can still dim, so ONOFF goes first;
+        # BRIGHTNESS goes when any colour mode already implies dimming.
+        if len(modes) > 1:
             modes.discard(ColorMode.ONOFF)
+        if len(modes) > 1:
+            modes.discard(ColorMode.BRIGHTNESS)
         return modes or {ColorMode.BRIGHTNESS}
 
     def _set_kelvin_range(self, zen_group: ZenGroup) -> None:
@@ -382,16 +391,17 @@ class ZenGroupEntity(ZenControllerEntity, LightEntity):
     def update_state(self) -> None:
         """Called by ZenHub when group level/colour/scene changes."""
         self._apply_state()
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         try:
-            await _async_set_level_or_colour(
+            result = await _async_set_level_or_colour(
                 self._group,
                 brightness=kwargs.get(ATTR_BRIGHTNESS),
                 colour=_colour_from_turn_on_kwargs(kwargs),
                 transition=_transition_seconds(kwargs),
             )
+            ensure_command_accepted("turn on group", result)
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -399,7 +409,8 @@ class ZenGroupEntity(ZenControllerEntity, LightEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         try:
-            await _async_turn_off(self._group, transition=_transition_seconds(kwargs))
+            result = await _async_turn_off(self._group, transition=_transition_seconds(kwargs))
+            ensure_command_accepted("turn off group", result)
         except HomeAssistantError:
             raise
         except Exception as err:

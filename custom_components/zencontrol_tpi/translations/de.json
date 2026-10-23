@@ -182,6 +182,9 @@
     "command_failed": {
       "message": "{action} fehlgeschlagen: {error}"
     },
+    "command_rejected": {
+      "message": "Der zencontrol-Controller hat den Befehl abgelehnt: {action}"
+    },
     "not_connected": {
       "message": "Keine Verbindung zum zencontrol-Controller: {error}"
     },
@@ -190,6 +193,15 @@
     },
     "cover_position_required": {
       "message": "Cover-Position ist erforderlich"
+    },
+    "unsupported_colour": {
+      "message": "Diese Leuchte unterstützt die gewünschte Farbe nicht"
+    }
+  },
+  "issues": {
+    "mac_mismatch": {
+      "title": "{controller} meldet eine andere MAC-Adresse",
+      "description": "Der Controller unter {host} sendet Ereignisse mit der MAC-Adresse {observed_mac}, aber {controller} ist mit {configured_mac} konfiguriert. Ereignisse werden über die MAC-Adresse zugeordnet, daher werden die Live-Updates dieses Controllers ignoriert.\n\nWenn {observed_mac} korrekt ist, öffne **Einstellungen → Geräte & Dienste → Zencontrol**, öffne das ⋮-Menü von {controller}, wähle **Neu konfigurieren** und gib sie ein. Wenn jetzt ein anderer Controller {host} verwendet, aktualisiere oder entferne {controller}."
     }
   }
 }

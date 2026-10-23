@@ -5,17 +5,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.selector import AreaSelector
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
     CONF_LABEL,
+    CONF_MAC,
     CONF_NAME,
     CONF_SUB_DEVICES,
     DOMAIN,
     ControllerConfig,
     controllers_from_entry_data,
     entry_data_for_controller,
+    normalize_mac,
 )
 from .sub_devices import (
     SubDeviceDef,
@@ -56,8 +59,10 @@ def _sub_device_schema(
     else:
         prefixes_field = vol.Required(CONF_PREFIXES, default=prefixes_default)
     schema: dict[Any, Any] = {prefixes_field: str}
+    # suggested_value, not default: the frontend omits a cleared field, and a
+    # default would then restore the old area so it could never be removed.
     if area_id:
-        schema[vol.Optional(CONF_AREA_ID, default=area_id)] = AreaSelector()
+        schema[vol.Optional(CONF_AREA_ID, description={"suggested_value": area_id})] = AreaSelector()
     else:
         schema[vol.Optional(CONF_AREA_ID)] = AreaSelector()
     return vol.Schema(schema)
@@ -274,6 +279,8 @@ class ZencontrolTpiOptionsFlow(OptionsFlow):
                 ctrl_cfg[CONF_SUB_DEVICES] = sub_devices_to_config(
                     [updated if item.id == sub_device_definition.id else item for item in existing]
                 )
+                if sub_device_definition.area_id and updated.area_id is None:
+                    self._clear_sub_device_area(ctrl_cfg, sub_device_definition)
                 return await self._async_save_sub_devices(ctrl_cfg)
 
         return self.async_show_form(
@@ -315,6 +322,19 @@ class ZencontrolTpiOptionsFlow(OptionsFlow):
                 "controller": ctrl_cfg.get(CONF_LABEL) or ctrl_cfg[CONF_NAME],
             },
         )
+
+    def _clear_sub_device_area(self, ctrl_cfg: ControllerConfig, sub_device: SubDeviceDef) -> None:
+        """Remove an area the user just unset in options from the sub-device.
+
+        Sync only enforces configured areas, so clearing one must be applied
+        here. An area the user changed on the device page is left alone.
+        """
+        device_registry = dr.async_get(self.hass)
+        device_entry = device_registry.async_get_device(
+            identifiers={(DOMAIN, f"{normalize_mac(ctrl_cfg[CONF_MAC])}:sub:{sub_device.id}")}
+        )
+        if device_entry is not None and device_entry.area_id == sub_device.area_id:
+            device_registry.async_update_device(device_entry.id, area_id=None)
 
     async def _async_save_sub_devices(self, ctrl_cfg: ControllerConfig) -> ConfigFlowResult:
         """Persist sub-device config and reassign entities without rediscovery."""

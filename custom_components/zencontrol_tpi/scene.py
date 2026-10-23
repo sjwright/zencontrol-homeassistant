@@ -10,7 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from zencontrol import ZenGroup
 
-from .entity import ZenControllerEntity, as_zen_controller, raise_command_failed
+from .entity import ZenControllerEntity, as_zen_controller, ensure_command_accepted, raise_command_failed
 from .hub import ZencontrolTpiConfigEntry, ZenHub
 from .sub_devices import group_assignment_key
 
@@ -73,7 +73,7 @@ class ZenGroupSceneEntity(ZenControllerEntity, Scene):
     async def async_activate(self, **kwargs: Any) -> None:
         """Recall this scene on the DALI group."""
         try:
-            await self._group.set_scene(self._scene_number, fade=True)
+            ensure_command_accepted("recall scene", await self._group.set_scene(self._scene_number, fade=True))
         except HomeAssistantError:
             raise
         except Exception as err:

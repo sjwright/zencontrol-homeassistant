@@ -18,6 +18,7 @@ from zencontrol import ZenFan
 from .entity import (
     ZenControllerEntity,
     as_zen_controller,
+    ensure_command_accepted,
     raise_command_failed,
     raise_unknown_option,
 )
@@ -100,7 +101,7 @@ class ZenFanEntity(ZenControllerEntity, FanEntity):
     def update_state(self) -> None:
         """Called by ZenHub when fan level changes."""
         self._apply_state()
-        self.async_write_ha_state()
+        self.async_write_pushed_state()
 
     @property
     def percentage_step(self) -> float:
@@ -130,7 +131,7 @@ class ZenFanEntity(ZenControllerEntity, FanEntity):
             elif percentage is not None:
                 await self.async_set_percentage(percentage)
             else:
-                await self._fan.on()
+                ensure_command_accepted("turn on fan", await self._fan.on())
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -138,7 +139,7 @@ class ZenFanEntity(ZenControllerEntity, FanEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         try:
-            await self._fan.off()
+            ensure_command_accepted("turn off fan", await self._fan.off())
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -147,10 +148,10 @@ class ZenFanEntity(ZenControllerEntity, FanEntity):
     async def async_set_percentage(self, percentage: int) -> None:
         try:
             if percentage <= 0:
-                await self._fan.set_speed(0)
+                ensure_command_accepted("set fan speed", await self._fan.set_speed(0))
                 return
             speed = max(1, min(4, round(percentage_to_ranged_value(_SPEED_RANGE, percentage))))
-            await self._fan.set_speed(speed)
+            ensure_command_accepted("set fan speed", await self._fan.set_speed(speed))
         except HomeAssistantError:
             raise
         except Exception as err:
@@ -161,7 +162,7 @@ class ZenFanEntity(ZenControllerEntity, FanEntity):
         if speed is None:
             raise_unknown_option("fan preset mode", preset_mode)
         try:
-            await self._fan.set_speed(speed)
+            ensure_command_accepted("set fan preset", await self._fan.set_speed(speed))
         except HomeAssistantError:
             raise
         except Exception as err:
