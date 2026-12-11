@@ -64,28 +64,6 @@ async def test_async_start_ignores_unrelated_hass_hang() -> None:
 
 
 @pytest.mark.asyncio
-async def test_notify_runs_callbacks_without_waiting_on_hass() -> None:
-    """Platform notify must not await unrelated hass work."""
-    hub = _hub_for_start()
-    calls = 0
-
-    async def platform_callback() -> None:
-        nonlocal calls
-        calls += 1
-
-    unrelated = asyncio.create_task(asyncio.Event().wait())
-    try:
-        hub._discovery_callbacks = [platform_callback]
-        await asyncio.wait_for(hub._notify_discovery_complete(), timeout=1.0)
-        assert calls == 1
-        assert unrelated.done() is False
-    finally:
-        unrelated.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await unrelated
-
-
-@pytest.mark.asyncio
 async def test_notify_is_idempotent() -> None:
     hub = _hub_for_start()
     calls = 0

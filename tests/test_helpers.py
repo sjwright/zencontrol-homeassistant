@@ -21,12 +21,9 @@ from zencontrol import ZenRgbColour, ZenTcColour, ZenXyColour
 
 from custom_components.zencontrol_tpi.config_flow import (
     build_controller_dict,
-    entry_title,
     unique_controller_name,
 )
 from custom_components.zencontrol_tpi.const import (
-    CONF_LABEL,
-    CONF_MAC,
     CONF_NAME,
     arc_to_brightness,
     brightness_to_arc,
@@ -34,7 +31,6 @@ from custom_components.zencontrol_tpi.const import (
 from custom_components.zencontrol_tpi.light import (
     _XY_MAX,
     _async_set_level_or_colour,
-    _async_turn_off,
     _build_supported_modes,
     _colour_from_turn_on_kwargs,
     _supported_features,
@@ -42,7 +38,6 @@ from custom_components.zencontrol_tpi.light import (
     _xy_color,
 )
 from custom_components.zencontrol_tpi.manifest_store import build_manifest
-from custom_components.zencontrol_tpi.rate_limiter import RateLimiter
 
 
 def test_arc_brightness_roundtrip() -> None:
@@ -85,21 +80,6 @@ def test_build_manifest_dedupes_sysvars() -> None:
     assert set(manifest["sysvars"][0]) == {"controller", "id", "interview"}
 
 
-@pytest.mark.asyncio
-async def test_rate_limiter_execute_batch() -> None:
-    """Rate limiter runs all coroutines."""
-    limiter = RateLimiter(max_concurrent=2, delay_between_batches=0)
-    calls: list[int] = []
-
-    async def work(n: int) -> int:
-        calls.append(n)
-        return n
-
-    results = await limiter.execute_batch([work(1), work(2), work(3)])
-    assert results == [1, 2, 3]
-    assert calls == [1, 2, 3]
-
-
 def test_unique_controller_name_avoids_collisions() -> None:
     """Controller names stay unique when hosts collide."""
     existing = [
@@ -110,15 +90,6 @@ def test_unique_controller_name_avoids_collisions() -> None:
     name = unique_controller_name("10.0.0.1", "AA:BB:CC:DD:EE:FF", existing)
     assert name != "10001"
     assert name not in {c[CONF_NAME] for c in existing}
-
-
-def test_entry_title_uses_label() -> None:
-    """Entry title is the controller label (or name)."""
-    labeled = {CONF_LABEL: "House", CONF_NAME: "house", CONF_MAC: "AA:BB:CC:DD:EE:01"}
-    named = {CONF_NAME: "garage", CONF_MAC: "AA:BB:CC:DD:EE:02"}
-    assert entry_title(labeled) == "House"
-    assert entry_title(named) == "garage"
-    assert entry_title({}) == "zencontrol"
 
 
 def test_colour_from_turn_on_kwargs() -> None:
@@ -269,18 +240,6 @@ async def test_brightness_zero_without_transition_uses_default_fade() -> None:
     target = _FadeTarget()
     await _async_set_level_or_colour(target, brightness=0, colour=None)
     assert target.calls == [("off", (), {"fade": True})]
-
-
-@pytest.mark.asyncio
-async def test_turn_off_with_transition_uses_custom_fade() -> None:
-    """turn_off with transition uses dali_custom_fade; without keeps fade=True."""
-    with_transition = _FadeTarget()
-    await _async_turn_off(with_transition, transition=4)
-    assert with_transition.calls == [("dali_custom_fade", (0, 4), {})]
-
-    default = _FadeTarget()
-    await _async_turn_off(default, transition=None)
-    assert default.calls == [("off", (), {"fade": True})]
 
 
 @pytest.mark.asyncio

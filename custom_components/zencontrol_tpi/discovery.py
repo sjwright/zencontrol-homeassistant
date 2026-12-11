@@ -125,12 +125,17 @@ async def discover_controller_entities(
     controller: ZenController | None = None,
 ) -> DiscoveredEntities:
     """Scan the bus; scope to controller when given."""
-    gear = await zen.get_control_gear(ctrl=controller)
+    gear, instances, groups, profiles, sysvars = await asyncio.gather(
+        zen.get_control_gear(ctrl=controller),
+        zen.get_instances(ctrl=controller),
+        zen.get_groups(ctrl=controller),
+        zen.get_profiles(ctrl=controller),
+        zen.get_system_variables(ctrl=controller),
+    )
     lights = [g for g in gear if isinstance(g, ZenLight)]
     fans = [g for g in gear if isinstance(g, ZenFan)]
     blinds = [g for g in gear if isinstance(g, ZenBlind)]
 
-    instances = await zen.get_instances(ctrl=controller)
     buttons = [e for e in instances if isinstance(e, ZenButton)]
     motion_sensors = [e for e in instances if isinstance(e, ZenMotionSensor)]
     absolute_inputs = [e for e in instances if isinstance(e, ZenAbsoluteInput)]
@@ -138,13 +143,13 @@ async def discover_controller_entities(
         lights=sorted(lights, key=lambda lt: lt.address.number),
         fans=sorted(fans, key=lambda f: f.address.number),
         blinds=sorted(blinds, key=lambda b: b.address.number),
-        groups=sorted(await zen.get_groups(ctrl=controller), key=lambda g: g.address.number),
+        groups=sorted(groups, key=lambda g: g.address.number),
         buttons=sorted(buttons, key=lambda b: (b.instance.address.number, b.instance.number)),
         motion_sensors=sorted(motion_sensors, key=lambda s: (s.instance.address.number, s.instance.number)),
         absolute_inputs=sorted(absolute_inputs, key=lambda a: (a.instance.address.number, a.instance.number)),
-        profiles=sorted(await zen.get_profiles(ctrl=controller), key=lambda p: (p.ctrl.name, p.number)),
+        profiles=sorted(profiles, key=lambda p: (p.ctrl.name, p.number)),
     )
-    for sv in sorted(await zen.get_system_variables(ctrl=controller), key=lambda s: s.id):
+    for sv in sorted(sysvars, key=lambda s: s.id):
         as_sensor, as_switch = sysvar_platforms(sv.label)
         if as_switch:
             found.sv_switches.append(sv)

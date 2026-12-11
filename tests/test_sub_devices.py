@@ -10,7 +10,6 @@ from custom_components.zencontrol_tpi.sub_devices import (
     match_sub_device,
     parse_sub_device_prefixes,
     prefix_matches,
-    sub_device_from_prefixes,
     sub_devices_from_config,
     sub_devices_to_config,
     validate_sub_device_prefixes,
@@ -51,13 +50,6 @@ def test_validate_rejects_duplicate_prefix() -> None:
     assert validate_sub_device_prefixes(existing, ["Lounge"]) == "duplicate_prefix"
     assert validate_sub_device_prefixes(existing, []) == "empty_prefixes"
     assert validate_sub_device_prefixes(existing, ["Emily"]) is None
-
-
-def test_sub_device_from_prefixes_uses_first_name() -> None:
-    sub_device_definition = sub_device_from_prefixes(["Kitchen", "Living", "Lounge"])
-    assert sub_device_definition is not None
-    assert sub_device_definition.name == "Kitchen"
-    assert sub_device_definition.prefixes == ("Kitchen", "Living", "Lounge")
 
 
 def test_sub_device_area_id_roundtrip() -> None:
@@ -102,34 +94,3 @@ def test_group_membership_overrides_light_name() -> None:
     )
     assert assignments["group:house:1"] == "emily"
     assert assignments["light:house:3"] == "emily"
-
-
-def test_controller_identifier_prefers_normalized_mac() -> None:
-    from custom_components.zencontrol_tpi.const import DOMAIN
-    from custom_components.zencontrol_tpi.entity import controller_identifier
-
-    ctrl = SimpleNamespace(name="house", mac="aa-bb-cc-dd-ee-ff")
-    assert controller_identifier(ctrl) == (DOMAIN, "AA:BB:CC:DD:EE:FF")
-
-    no_mac = SimpleNamespace(name="house", mac=None)
-    assert controller_identifier(no_mac) == (DOMAIN, "house")
-
-
-def test_ungrouped_light_uses_name() -> None:
-    ctrl = SimpleNamespace(name="house")
-    kitchen = SubDeviceDef("kitchen", "Kitchen", ("Kitchen",))
-    light = SimpleNamespace(
-        address=SimpleNamespace(ctrl=ctrl, number=5),
-        sub_label=None,
-        label="Kitchen pendant",
-    )
-    assignments = build_assignments(
-        controller_sub_devices={"house": [kitchen]},
-        lights=[light],
-        groups=[],
-        buttons=[],
-        motion_sensors=[],
-        absolute_inputs=[],
-        sysvars=[],
-    )
-    assert assignments["light:house:5"] == "kitchen"

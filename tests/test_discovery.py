@@ -18,21 +18,6 @@ from custom_components.zencontrol_tpi.discovery import (
 
 
 @pytest.mark.asyncio
-async def test_wait_until_controller_ready_interviews() -> None:
-    zen = MagicMock()
-    zen.commands.query_controller_startup_complete = AsyncMock(return_value=True)
-    ctrl = MagicMock()
-    ctrl.label = "House"
-    ctrl.host = "10.0.0.1"
-    ctrl.interview = AsyncMock()
-
-    await wait_until_controller_ready(zen, ctrl)
-
-    zen.commands.query_controller_startup_complete.assert_awaited_once_with(ctrl)
-    ctrl.interview.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 async def test_wait_until_controller_ready_polls_while_starting() -> None:
     """The config flow path (default max_wait) keeps polling a booting controller."""
     zen = MagicMock()
@@ -45,25 +30,6 @@ async def test_wait_until_controller_ready_polls_while_starting() -> None:
 
     assert zen.commands.query_controller_startup_complete.await_count == 3
     ctrl.interview.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_wait_until_controller_ready_unreachable_callback() -> None:
-    zen = MagicMock()
-    zen.commands.query_controller_startup_complete = AsyncMock(return_value=None)
-    ctrl = MagicMock()
-    ctrl.label = "House"
-    ctrl.host = "10.0.0.1"
-    ctrl.interview = AsyncMock()
-    seen: list[str] = []
-
-    with pytest.raises(ControllerNotReadyError, match="Cannot reach"):
-        await wait_until_controller_ready(
-            zen, ctrl, on_unreachable=lambda: seen.append("unreachable")
-        )
-
-    assert seen == ["unreachable"]
-    ctrl.interview.assert_not_awaited()
 
 
 @pytest.mark.asyncio

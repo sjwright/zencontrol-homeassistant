@@ -30,6 +30,7 @@ from zencontrol import (
     ZenProfile,
     ZenSystemVariable,
 )
+from zencontrol.exceptions import ZenConnectionError, ZenTimeoutError
 
 from .const import (
     CONF_NAME,
@@ -157,10 +158,11 @@ class ZenHub:
         self.runtime = runtime
         self._force_full_discovery = force_full_discovery
         self._manifest_store = DiscoveryManifestStore(hass, entry.entry_id)
-        self._rate_limiter = RateLimiter(max_concurrent=5, delay_between_batches=0.1)
+        self._rate_limiter = RateLimiter(max_concurrent=5)
         self._controller_status: str = CONTROLLER_STATUS_UNREACHABLE
         self._stopping = False
         self._attached = False
+        self._refreshing = False
 
         self.controller: ZenController | None = None
 
@@ -187,6 +189,7 @@ class ZenHub:
 
         self._sub_devices_by_controller: dict[str, list[SubDeviceDef]] = {}
         self._sub_device_assignments: dict[str, str] = {}
+        self._parent_device_id: str | None = None
 
     @property
     def zen(self) -> ZenControl:
@@ -269,11 +272,15 @@ class ZenHub:
             sub_device_id=sub_device_definition.id,
             sub_device_name=sub_device_definition.name,
         )
-        parent_device_entry = self._ensure_registry_device(
-            dr.async_get(self.hass),
-            controller_device_info(zen_ctrl),
-        )
-        return self._device_info_with_parent(device_info, parent_device_entry)
+        parent_id = getattr(self, "_parent_device_id", None) if zen_ctrl is self.controller else None
+        if parent_id is None:
+            parent_device_entry = self._ensure_registry_device(
+                dr.async_get(self.hass),
+                controller_device_info(zen_ctrl),
+            )
+            parent_id = parent_device_entry.id
+        device_info["via_device_id"] = parent_id
+        return device_info
 
     def sync_device_assignments(self) -> None:
         """Idempotently assign every entity to its controller or sub-device."""
@@ -283,10 +290,13 @@ class ZenHub:
         entity_registry = er.async_get(self.hass)
         expected_device_identifiers = self._expected_device_identifiers()
 
+        parent_device_entry: dr.DeviceEntry | None = None
+        sub_device_entries: dict[str, dr.DeviceEntry] = {}
         if self.controller is not None:
             parent_device_entry = self._ensure_registry_device(
                 device_registry, controller_device_info(self.controller)
             )
+            self._parent_device_id = parent_device_entry.id
             for sub_device_definition in self._sub_devices_by_controller.get(self.controller.name) or []:
                 device_entry = self._ensure_registry_device(
                     device_registry,
@@ -297,6 +307,7 @@ class ZenHub:
                     ),
                     via_device_id=parent_device_entry.id,
                 )
+                sub_device_entries[sub_device_definition.id] = device_entry
                 # Only a configured area is enforced; otherwise keep whatever the
                 # user picked on the device page.
                 if sub_device_definition.area_id and device_entry.area_id != sub_device_definition.area_id:
@@ -319,16 +330,17 @@ class ZenHub:
                 )
                 continue
 
-            device_info = self.device_info_for(zen_ctrl, assignment_key=key)
-            via_device_id: str | None = None
-            if key and self._sub_device_assignments.get(key):
-                parent_device_entry = self._ensure_registry_device(
-                    device_registry, controller_device_info(zen_ctrl)
+            sub_device_id = self._sub_device_assignments.get(key) if key else None
+            if zen_ctrl is self.controller and parent_device_entry is not None:
+                device_entry = (
+                    sub_device_entries.get(sub_device_id) if sub_device_id else None
+                ) or parent_device_entry
+            else:
+                device_info = self.device_info_for(zen_ctrl, assignment_key=key)
+                via_device_id = parent_device_entry.id if sub_device_id and parent_device_entry else None
+                device_entry = self._ensure_registry_device(
+                    device_registry, device_info, via_device_id=via_device_id
                 )
-                via_device_id = parent_device_entry.id
-            device_entry = self._ensure_registry_device(
-                device_registry, device_info, via_device_id=via_device_id
-            )
             if entity_registry_entry.device_id == device_entry.id:
                 continue
             try:
@@ -353,15 +365,6 @@ class ZenHub:
             removed_device_count,
             len(self._sub_device_assignments),
         )
-
-    def _device_info_with_parent(
-        self,
-        device_info: DeviceInfo,
-        parent_device_entry: dr.DeviceEntry,
-    ) -> DeviceInfo:
-        """Attach parent linkage by device id."""
-        device_info["via_device_id"] = parent_device_entry.id
-        return device_info
 
     def _ensure_registry_device(
         self,
@@ -559,20 +562,17 @@ class ZenHub:
             await self._check_controller_ready()
             await self._discover_entities()
             self.sync_device_assignments()
-            await self._refresh_light_states()
-            # Events must not be enabled until the controller is ready. Always
-            # configure after ensuring the listener: another entry may be inside
-            # zen.start() having already bound the controllers it knew about, so
-            # a "not started yet" snapshot cannot prove this one was included.
-            # Configuring is idempotent (re-arms an existing binding).
-            await self.runtime.async_ensure_started()
+            await self._refresh_light_states(refresh_profile=False)
+            # Events must not be enabled until the controller is ready. Pass
+            # this controller so first start attaches only it (never an offline
+            # or booting sibling entry).
+            await self.runtime.async_ensure_started(self.controller)
             await self.runtime.async_configure_controller_events(self.controller)
             # Platforms construct entities with live device_info; devices were
             # synced above so HA associates them without post-add registry moves.
             await self._notify_discovery_complete()
             self._setup_complete = True
             self.set_controller_status(CONTROLLER_STATUS_ONLINE)
-            self.sync_device_assignments()
         except ConfigEntryNotReady:
             # Keep starting/unreachable status set by _check_controller_ready.
             await self._async_notify_discovery_best_effort()
@@ -702,33 +702,43 @@ class ZenHub:
         self.profiles = found.profiles
         self._prune_kind_changed_entities()
 
-    async def _refresh_light_states(self) -> None:
-        """Batch refresh runtime state after discovery."""
-        coros: list[Coroutine[Any, Any, Any]] = [light.refresh_state_from_controller() for light in self.lights]
-        coros.extend(fan.refresh_state_from_controller() for fan in self.fans)
-        coros.extend(blind.refresh_state_from_controller() for blind in self.blinds)
-        coros.extend(
-            group.refresh_state_from_controller()
-            for group in self.groups
-            if group.lights or group.fans or group.blinds
-        )
-        coros.extend(sensor.refresh_state_from_controller() for sensor in self.motion_sensors)
-        seen_sv: set[tuple[str, int]] = set()
-        for sv in (*self.sv_switches, *self.sv_sensors):
-            key = (sv.ctrl.name, sv.id)
-            if key in seen_sv:
-                continue
-            seen_sv.add(key)
-            coros.append(sv.refresh_state_from_controller())
-        # The active profile can change while the listener is down.
-        if self.controller is not None and self.profiles:
-            coros.append(self.controller.refresh_state_from_controller())
-        if coros:
-            _LOGGER.debug("Refreshing state for %d lights/fans/blinds/groups/sysvars/profile", len(coros))
-            results = await self._rate_limiter.execute_batch(coros, return_exceptions=True)
-            for result in results:
-                if isinstance(result, Exception):
-                    _LOGGER.warning("State refresh failed: %s", result)
+    async def _refresh_light_states(self, *, refresh_profile: bool = True) -> None:
+        """Refresh runtime state with bounded concurrency."""
+        if getattr(self, "_refreshing", False):
+            return
+        self._refreshing = True
+        try:
+            coros: list[Coroutine[Any, Any, Any]] = [light.refresh_state_from_controller() for light in self.lights]
+            coros.extend(fan.refresh_state_from_controller() for fan in self.fans)
+            coros.extend(blind.refresh_state_from_controller() for blind in self.blinds)
+            coros.extend(
+                group.refresh_state_from_controller()
+                for group in self.groups
+                if group.lights or group.fans or group.blinds
+            )
+            coros.extend(sensor.refresh_state_from_controller() for sensor in self.motion_sensors)
+            seen_sv: set[tuple[str, int]] = set()
+            for sv in (*self.sv_switches, *self.sv_sensors):
+                key = (sv.ctrl.name, sv.id)
+                if key in seen_sv:
+                    continue
+                seen_sv.add(key)
+                coros.append(sv.refresh_state_from_controller())
+            # The active profile can change while the listener is down.
+            if refresh_profile and self.controller is not None and self.profiles:
+                coros.append(self.controller.refresh_state_from_controller())
+            if coros:
+                _LOGGER.debug("Refreshing state for %d lights/fans/blinds/groups/sysvars/profile", len(coros))
+                results = await self._rate_limiter.execute_batch(
+                    coros,
+                    return_exceptions=True,
+                    abort_on=(ZenConnectionError, ZenTimeoutError),
+                )
+                for result in results:
+                    if isinstance(result, Exception):
+                        _LOGGER.warning("State refresh failed: %s", result)
+        finally:
+            self._refreshing = False
 
     def _prune_kind_changed_entities(self) -> None:
         """Remove registry entities whose ECG kind no longer matches discovery.
@@ -808,6 +818,9 @@ class ZenHub:
 
     async def handle_listener_connect(self) -> None:
         """Shared listener came up - probe ready; do not assume online."""
+        if not self._setup_complete:
+            # async_start owns initial readiness and status transitions.
+            return
         if self.controller is not None:
             try:
                 ready = await asyncio.wait_for(
@@ -819,14 +832,9 @@ class ZenHub:
                 # rather than returning None.
                 ready = None
             if ready is True:
-                # async_start owns the first online transition so entities stay
-                # unavailable until discovery + event configure finish.
-                if self._setup_complete:
-                    self.set_controller_status(CONTROLLER_STATUS_ONLINE)
-                    if not self.stopping:
-                        await self._refresh_light_states()
-                else:
-                    self.set_controller_status(CONTROLLER_STATUS_STARTING)
+                self.set_controller_status(CONTROLLER_STATUS_ONLINE)
+                if not self.stopping:
+                    await self._refresh_light_states()
             elif ready is False:
                 self.set_controller_status(CONTROLLER_STATUS_STARTING)
             else:

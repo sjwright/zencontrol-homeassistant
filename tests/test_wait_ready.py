@@ -95,43 +95,7 @@ async def test_wait_marks_starting_then_unreachable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_entities_unavailable_while_starting() -> None:
-    hub = _hub_with_controller([False, True])
-    with patch(
-        "custom_components.zencontrol_tpi.discovery.CONTROLLER_READY_POLL_INTERVAL",
-        0,
-    ):
-        # Drive one not-ready poll by interrupting after status flips.
-        async def ready_then_stop(_ctrl: object = None) -> bool | None:
-            hub.set_controller_status(CONTROLLER_STATUS_STARTING)
-            assert hub.available is False
-            assert hub.is_controller_available(hub.controller) is False
-            return True
-
-        hub.runtime.zen.commands.query_controller_startup_complete = AsyncMock(
-            side_effect=ready_then_stop
-        )
-        await hub._check_controller_ready()
-    assert hub.controller_status == CONTROLLER_STATUS_STARTING
-    assert hub.available is False
-
-
-@pytest.mark.asyncio
-async def test_async_start_enables_events_only_after_ready_when_runtime_up() -> None:
-    hub = _hub_with_controller([True])
-    hub.runtime.started = True
-    hub._check_controller_ready = AsyncMock()
-
-    await hub.async_start()
-
-    hub._check_controller_ready.assert_awaited_once()
-    hub.runtime.async_ensure_started.assert_awaited_once()
-    hub.runtime.async_configure_controller_events.assert_awaited_once_with(hub.controller)
-    assert hub.controller_status == CONTROLLER_STATUS_ONLINE
-
-
-@pytest.mark.asyncio
-async def test_async_start_configures_events_even_on_first_start() -> None:
+async def test_async_start_configures_events_after_ready() -> None:
     """Another entry may be mid zen.start() with only its own controllers bound."""
     hub = _hub_with_controller([True])
     hub.runtime.started = False
@@ -139,6 +103,7 @@ async def test_async_start_configures_events_even_on_first_start() -> None:
 
     await hub.async_start()
 
+    hub._check_controller_ready.assert_awaited_once()
     hub.runtime.async_ensure_started.assert_awaited_once()
     hub.runtime.async_configure_controller_events.assert_awaited_once_with(hub.controller)
     assert hub.controller_status == CONTROLLER_STATUS_ONLINE

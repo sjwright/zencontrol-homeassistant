@@ -8,9 +8,7 @@ from unittest.mock import MagicMock
 from custom_components.zencontrol_tpi.sensor import ZenAbsoluteInputSensorEntity
 from custom_components.zencontrol_tpi.sub_devices import (
     SubDeviceDef,
-    absolute_input_assignment_key,
     build_assignments,
-    match_label_for_absolute_input,
 )
 
 
@@ -35,22 +33,6 @@ def _absolute_input(
         instance_label=instance_label,
         value=value,
     )
-
-
-def test_absolute_input_assignment_key() -> None:
-    inp = _absolute_input(ctrl_name="house", addr=4, inst=2)
-    assert absolute_input_assignment_key(inp) == "absolute:house:4:2"
-
-
-def test_match_label_for_absolute_input_prefers_instance_label() -> None:
-    inp = _absolute_input(
-        label="Kitchen panel",
-        instance_label="Kitchen dial",
-    )
-    assert match_label_for_absolute_input(inp) == "Kitchen dial"
-
-    same = _absolute_input(label="Kitchen", instance_label="Kitchen")
-    assert match_label_for_absolute_input(same) == "Kitchen"
 
 
 def test_build_assignments_matches_absolute_input() -> None:

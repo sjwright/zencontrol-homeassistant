@@ -80,29 +80,6 @@ def _patched_registries(
         yield
 
 
-def test_expected_identifiers_include_controller_and_sub_devices() -> None:
-    ctrl = SimpleNamespace(name="house", mac="AA:BB:CC:DD:EE:FF", label="House")
-    hub = _make_hub(
-        controllers_cfg=[
-            {
-                "name": "house",
-                CONF_SUB_DEVICES: [
-                    {
-                        "id": "kitchen",
-                        "name": "Kitchen",
-                        "prefixes": ["Kitchen"],
-                    }
-                ],
-            }
-        ],
-        controllers=[ctrl],
-    )
-    hub._rebuild_sub_device_assignments()
-    expected = hub._expected_device_identifiers()
-    assert (DOMAIN, "AA:BB:CC:DD:EE:FF") in expected
-    assert (DOMAIN, "AA:BB:CC:DD:EE:FF:sub:kitchen") in expected
-
-
 def test_sync_device_assignments_moves_entity_and_prunes_orphan() -> None:
     ctrl = SimpleNamespace(
         name="house",

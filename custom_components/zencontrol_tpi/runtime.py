@@ -87,6 +87,7 @@ class SharedZenRuntime:
         self._controllers_by_entry: dict[str, ZenController] = {}
         self._next_controller_id = 1
         self._started = False
+        self._started_with_ctrl: ZenController | None = None
         self._listener_up = False
         self._stopping = False
         self._start_lock = asyncio.Lock()
@@ -191,10 +192,13 @@ class SharedZenRuntime:
     async def async_configure_controller_events(self, ctrl: ZenController | None) -> None:
         """Enable TPI events for a controller that is already ready.
 
-        No-op when the shared listener is not running yet; async_ensure_started
-        configures every registered controller when it first binds the listener.
+        No-op when the shared listener is not running yet, or when
+        async_ensure_started already attached this exact controller.
         """
         if not self._started or ctrl is None:
+            return
+        if ctrl is self._started_with_ctrl:
+            self._started_with_ctrl = None
             return
         try:
             configured = await self.zen.configure_controller_events(ctrl)
@@ -241,12 +245,20 @@ class SharedZenRuntime:
             _LOGGER.info("Last entry detached; closing shared zencontrol runtime")
             await self.async_close()
 
-    async def async_ensure_started(self) -> None:
-        """Start the shared event listener if it is not already running."""
+    async def async_ensure_started(self, ctrl: ZenController | None = None) -> None:
+        """Start the shared event listener if it is not already running.
+
+        When ``ctrl`` is given, only that ready controller is attached on start
+        so an offline or booting sibling entry cannot block it.
+        """
         async with self._start_lock:
             if self._started or self._stopping:
                 return
-            await self.zen.start()
+            if ctrl is not None:
+                await self.zen.start(controllers=[ctrl])
+                self._started_with_ctrl = ctrl
+            else:
+                await self.zen.start()
             self._started = True
             self._listener_up = True
 
@@ -257,6 +269,7 @@ class SharedZenRuntime:
         self._stopping = True
         self._listener_up = False
         self._started = False
+        self._started_with_ctrl = None
         self._hubs_by_entry.clear()
         self._hubs_by_mac.clear()
         self._controllers_by_entry.clear()
@@ -292,12 +305,15 @@ class SharedZenRuntime:
     async def _on_connect(self) -> None:
         _LOGGER.info("zencontrol event listener connected")
         self._listener_up = True
-        for hub in list(self._hubs_by_entry.values()):
+
+        async def _notify(hub: ZenHub) -> None:
             # One failing controller must not stop the others being probed.
             try:
                 await hub.handle_listener_connect()
             except Exception:
                 _LOGGER.exception("Listener-connect handling failed for entry %s", hub.entry.entry_id)
+
+        await asyncio.gather(*(_notify(hub) for hub in list(self._hubs_by_entry.values())))
 
     async def _on_disconnect(self) -> None:
         _LOGGER.info("zencontrol event listener disconnected")
@@ -308,11 +324,14 @@ class SharedZenRuntime:
     async def _on_resync(self) -> None:
         """Event session restored after a gap - re-poll without flipping availability."""
         _LOGGER.info("zencontrol event listener resynced after session gap")
-        for hub in list(self._hubs_by_entry.values()):
+
+        async def _resync(hub: ZenHub) -> None:
             try:
                 await hub.handle_listener_resync()
             except Exception:
                 _LOGGER.exception("Resync handling failed for entry %s", hub.entry.entry_id)
+
+        await asyncio.gather(*(_resync(hub) for hub in list(self._hubs_by_entry.values())))
 
     async def _on_controller_status(self, ctrl: Any, status: str) -> None:
         # zencontrol-python 1.0.0 typed this Protocol against api.ZenController;

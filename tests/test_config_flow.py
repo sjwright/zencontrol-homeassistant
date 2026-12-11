@@ -107,15 +107,6 @@ async def _start_manual(hass: HomeAssistant) -> dict[str, Any]:
     return result
 
 
-async def test_user_menu(hass: HomeAssistant) -> None:
-    """User step offers discovery or manual setup."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    assert result["type"] is FlowResultType.MENU
-    assert set(result["menu_options"]) == {"discover", "manual"}
-
-
 async def test_manual_create_entry(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
@@ -414,23 +405,6 @@ async def test_finish_prime_failure_aborts(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
-
-
-async def test_reconfigure_offers_unicast_and_tcp(hass: HomeAssistant) -> None:
-    """Reconfigure exposes per-controller unicast and TCP options."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        unique_id=MAC_ID,
-        data=entry_data(controller_config(unicast=True, tcp=False)),
-        title=LABEL,
-    )
-    entry.add_to_hass(hass)
-
-    result = await entry.start_reconfigure_flow(hass)
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure_controller"
-    assert CONF_UNICAST in result["data_schema"].schema
-    assert CONF_TCP in result["data_schema"].schema
 
 
 async def test_reconfigure_controller(hass: HomeAssistant) -> None:

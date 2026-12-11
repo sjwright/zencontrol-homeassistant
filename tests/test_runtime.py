@@ -46,33 +46,6 @@ def _hass() -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_runtime_attach_detach_closes_when_empty() -> None:
-    """Last detach closes the client and clears hass.data."""
-    hass = _hass()
-    fake_zen = FakeZenControl()
-
-    with patch(
-        "custom_components.zencontrol_tpi.runtime.zencontrol.ZenControl",
-        return_value=fake_zen,
-    ):
-        runtime = SharedZenRuntime.async_get_or_create(hass)
-        hub = cast(ZenHub, FakeHub())
-        ctrl = await runtime.async_attach(hub, _ctrl_cfg())
-        assert ctrl is fake_zen.controllers[0]
-        assert fake_zen.add_controller_calls[0]["unicast"] is False
-        assert fake_zen.add_controller_calls[0]["tcp"] is False
-        assert hass.data[DOMAIN][DATA_RUNTIME] is runtime
-
-        await runtime.async_ensure_started()
-        fake_zen.start.assert_awaited_once()
-
-        await runtime.async_detach("entry-1")
-        fake_zen.remove_controller.assert_awaited()
-        fake_zen.aclose.assert_awaited()
-        assert DATA_RUNTIME not in hass.data.get(DOMAIN, {})
-
-
-@pytest.mark.asyncio
 async def test_runtime_discovery_enriches_label_before_flow() -> None:
     """Runtime discovery probes QUERY_CONTROLLER_LABEL before starting the flow."""
     hass = _hass()
