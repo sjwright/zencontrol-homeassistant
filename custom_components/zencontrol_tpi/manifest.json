@@ -9,8 +9,8 @@
   "issue_tracker": "https://github.com/sjwright/zencontrol-homeassistant/issues",
   "loggers": ["zencontrol"],
     "requirements": [
-    "zencontrol-python>=3.1.1",
+    "zencontrol-python>=3.2.0",
     "getmac>=0.9.4"
   ],
-  "version": "3.1.0"
+  "version": "3.2.0"
 }

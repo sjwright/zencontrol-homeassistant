@@ -1,6 +1,6 @@
 # Zencontrol Home Assistant
 
-A Home Assistant custom integration for [zencontrol](https://zencontrol.com) application controllers over TPI Advanced. It is available directly from HACS, just search for `zencontrol`.
+A Home Assistant marketplace integration for [zencontrol](https://zencontrol.com) application controllers over TPI Advanced.
 
 ## Features
 
@@ -39,27 +39,31 @@ This integration builds on [`zencontrol-python`](https://github.com/sjwright/zen
 - A zencontrol application controller with a **TPI Advanced** license
 - Network reachability to the controller
 
+<!-- ha-marketplace:exclude-start -->
 ## How to install
 
-### Install via HACS
+### Marketplace (Home Assistant 2026.11+)
 
-1. In HACS, search for zencontrol and install.
-4. Restart Home Assistant.
-5. Go to **Settings → Devices & services → Add integration → Zencontrol**.
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=sjwright&repository=zencontrol-homeassistant&category=integration)
 
-### Install via HACS (custom repository)
+1. Click the badge above, or go to **Settings → Marketplace** and search for **Zencontrol**.
+2. Select **Install**.
+3. If Home Assistant can load the integration immediately, setup opens automatically. Otherwise, restart Home Assistant when prompted, then go to **Settings → Devices & services → Add integration → Zencontrol**.
 
-1. In HACS, open the main ⋮ menu and choose **Custom repositories**.
-2. Add `sjwright/zencontrol-homeassistant` with category **Integration**.
-3. Find **Zencontrol** in the integration list and choose **Download**.
-4. Restart Home Assistant.
-5. Go to **Settings → Devices & services → Add integration → Zencontrol**.
+Updates appear under **Settings → Updates**.
 
-### Install manually
+### HACS (Home Assistant 2026.8–2026.10)
+
+1. In HACS, search for **Zencontrol** and download it.
+2. Restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → Zencontrol**.
+
+### Manual
 
 1. Copy `custom_components/zencontrol_tpi` into your Home Assistant `custom_components` directory.
 2. Restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration → Zencontrol**.
+<!-- ha-marketplace:exclude-end -->
 
 ---
 
@@ -105,6 +109,7 @@ You may want a wall-button LED driven by Home Assistant — for example to show 
 
 ---
 
+<!-- ha-marketplace:exclude-start -->
 ## Development
 
 Clone this repo, create a venv, install Home Assistant in the venv, and run a local instance at `http://localhost:8123`:
@@ -125,13 +130,14 @@ You can also check out [`zencontrol-simulator`](https://github.com/sjwright/zenc
 
 ### Run the checks
 
-The same three checks run in CI, alongside Home Assistant's `hassfest` and HACS validation:
+The same three checks run in CI, alongside Home Assistant's `hassfest` and the Marketplace catalog check:
 
 ```bash
 ruff check .
 pyright custom_components/zencontrol_tpi
 pytest -q
 ```
+<!-- ha-marketplace:exclude-end -->
 
 ## License
 
