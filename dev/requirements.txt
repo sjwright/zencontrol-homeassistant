@@ -8,8 +8,8 @@
 
 homeassistant>=2026.8
 # PyPI may lag git; CI overrides with editable ../zencontrol-python after this.
-zencontrol-python>=3.2.0
-getmac>=0.9.4
+zencontrol-python>=3.2.1
+getmac==0.9.5
 
 pytest>=8.3
 pytest-asyncio>=0.24
