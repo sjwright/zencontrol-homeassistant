@@ -44,7 +44,7 @@ from .const import (
 )
 from .entity import as_zen_controller
 from .entry_helpers import config_entry_for_host, config_entry_for_mac, mac_is_configured
-from .network import async_lookup_mac, is_ip_address
+from .network import async_lookup_mac, is_discoverable_ip, is_ip_address, is_local_ip
 
 if TYPE_CHECKING:
     from .hub import ZenHub
@@ -56,6 +56,8 @@ DATA_RUNTIME = "runtime"
 # Keepalive reports an unreachable controller every 30 s; check a candidate new
 # address (ARP lookup, warning) at most this often.
 MOVE_RECHECK_SECONDS = 600.0
+MAX_MOVE_CHECKS = 64
+MAX_PENDING_DISCOVERY_OFFERS = 16
 
 
 def mac_mismatch_issue_id(entry_id: str) -> str:
@@ -94,6 +96,9 @@ class SharedZenRuntime:
         self._attach_lock = asyncio.Lock()
         # (entry_id, new host) -> monotonic time of the last move check.
         self._move_checks: dict[tuple[str, str], float] = {}
+        # MAC IDs and tasks for in-flight discovery enrichment / config-flow offers.
+        self._pending_discovery_macs: set[str] = set()
+        self._discovery_tasks: set[asyncio.Task[Any]] = set()
 
         self.zen.callbacks.on_connect = self._on_connect
         self.zen.callbacks.on_disconnect = self._on_disconnect
@@ -273,6 +278,15 @@ class SharedZenRuntime:
         self._hubs_by_entry.clear()
         self._hubs_by_mac.clear()
         self._controllers_by_entry.clear()
+        self._move_checks.clear()
+
+        discovery_tasks = list(self._discovery_tasks)
+        self._discovery_tasks.clear()
+        for task in discovery_tasks:
+            task.cancel()
+        if discovery_tasks:
+            await asyncio.gather(*discovery_tasks, return_exceptions=True)
+        self._pending_discovery_macs.clear()
 
         zen = self.zen
         await zen.aclose()
@@ -409,8 +423,39 @@ class SharedZenRuntime:
         if hub is not None:
             hub.handle_profile_change(profile)
 
+    def _open_discovery_flows(self) -> list[Any]:
+        """Return unfinished HA discovery flows for this integration."""
+        flows = self.hass.config_entries.flow.async_progress_by_handler(
+            DOMAIN,
+            include_uninitialized=True,
+            match_context={"source": "discovery"},
+        )
+        return flows if isinstance(flows, list) else []
+
+    @staticmethod
+    def _open_discovery_mac_ids(flows: list[Any]) -> set[str]:
+        mac_ids: set[str] = set()
+        for flow in flows:
+            if not isinstance(flow, dict):
+                continue
+            context = flow.get("context")
+            if isinstance(context, dict):
+                unique_id = context.get("unique_id")
+                if isinstance(unique_id, str) and unique_id:
+                    mac_ids.add(unique_id)
+        return mac_ids
+
+    def _defer_discovered_mac(self, mac: str) -> None:
+        """Keep the sighting in DiscoveryLog (for manual scans) while allowing re-offer."""
+        identities = getattr(self.zen, "identities", None)
+        defer = getattr(identities, "defer", None)
+        if callable(defer):
+            defer(mac=mac)
+
     async def _on_controller_discovered(self, discovered: DiscoveredController) -> None:
         """Schedule enrichment + discovery flow off the event consumer path."""
+        if self._stopping:
+            return
         mac = discovered.mac
         host = discovered.host
         if not mac or not host:
@@ -430,9 +475,26 @@ class SharedZenRuntime:
             # mistyped MAC (its events are being dropped), not a new controller.
             self._report_mac_mismatch(entry, observed_mac=mac_n, host=str(host))
             return
+        if not is_discoverable_ip(str(host)):
+            _LOGGER.debug("Ignoring discovered controller %s from non-discoverable IP %s", mac_n, host)
+            self._defer_discovered_mac(mac_n)
+            return
+
+        open_flows = self._open_discovery_flows()
+        if mac_id in self._pending_discovery_macs or mac_id in self._open_discovery_mac_ids(open_flows):
+            return
+        if len(open_flows) + len(self._pending_discovery_macs) >= MAX_PENDING_DISCOVERY_OFFERS:
+            # Defer so manual discover() still sees this controller and a future
+            # packet re-offers it once an open discovery slot frees.
+            self._defer_discovered_mac(mac_n)
+            return
 
         # Identity-only callback must not await command queries on the consumer.
-        self.hass.async_create_task(self._async_offer_discovered(discovered))
+        self._pending_discovery_macs.add(mac_id)
+        task = self.hass.async_create_task(self._async_offer_discovered(discovered, mac_id))
+        if isinstance(task, asyncio.Task):
+            self._discovery_tasks.add(task)
+            task.add_done_callback(self._discovery_tasks.discard)
 
     def _schedule_follow_move(self, entry: ConfigEntry, mac: str, new_host: str) -> None:
         """Check whether a configured controller has moved to new_host."""
@@ -441,12 +503,16 @@ class SharedZenRuntime:
             return
         old_host = str(ctrl_cfg.get(CONF_HOST, "")).strip()
         # A hostname follows DNS; only an IP address entered by hand goes stale.
-        if new_host == old_host or not is_ip_address(old_host):
+        if new_host == old_host or not is_ip_address(old_host) or not is_local_ip(new_host):
             return
         key = (entry.entry_id, new_host)
         now = time.monotonic()
-        last = self._move_checks.get(key)
-        if last is not None and now - last < MOVE_RECHECK_SECONDS:
+        expired = [k for k, ts in self._move_checks.items() if now - ts >= MOVE_RECHECK_SECONDS]
+        for expired_key in expired:
+            del self._move_checks[expired_key]
+        if key in self._move_checks:
+            return
+        if len(self._move_checks) >= MAX_MOVE_CHECKS:
             return
         self._move_checks[key] = now
         self.hass.async_create_task(self._async_follow_move(entry, mac, old_host, new_host))
@@ -456,6 +522,8 @@ class SharedZenRuntime:
 
         Event packets carry a MAC anyone on the LAN can forge, so they only
         nominate the new address; ARP must agree before commands are redirected.
+        ARP confirmation is best-effort only, not cryptographic authentication,
+        as ARP itself is unauthenticated on the LAN.
         """
         arp_mac = await async_lookup_mac(self.hass, new_host)
         if arp_mac is None or normalize_mac_id(arp_mac) != normalize_mac_id(mac):
@@ -505,41 +573,63 @@ class SharedZenRuntime:
             },
         )
 
-    async def _async_offer_discovered(self, discovered: DiscoveredController) -> None:
+    async def _async_offer_discovered(
+        self,
+        discovered: DiscoveredController,
+        mac_id: str | None = None,
+    ) -> None:
         """Probe controller label, then start a discovery config flow."""
+        pending_key = mac_id or normalize_mac_id(normalize_mac(str(discovered.mac)))
         try:
-            enriched = await self.zen.enrich_discovered(discovered)
-        except Exception:
-            _LOGGER.debug(
-                "Label probe failed for discovered controller %s (%s)",
-                discovered.host,
-                discovered.mac,
-                exc_info=True,
+            try:
+                enriched = await self.zen.enrich_discovered(discovered)
+            except Exception:
+                _LOGGER.debug(
+                    "Label probe failed for discovered controller %s (%s)",
+                    discovered.host,
+                    discovered.mac,
+                    exc_info=True,
+                )
+                enriched = discovered
+
+            if self._stopping:
+                return
+
+            mac_n = normalize_mac(str(enriched.mac))
+            mac_key = normalize_mac_id(mac_n)
+            if mac_is_configured(self.hass, mac_key) or mac_key in self._hubs_by_mac:
+                return
+
+            open_flows = self._open_discovery_flows()
+            if mac_key in self._open_discovery_mac_ids(open_flows):
+                return
+            if len(open_flows) >= MAX_PENDING_DISCOVERY_OFFERS:
+                self._defer_discovered_mac(mac_n)
+                return
+
+            label = (enriched.label or "").strip() or mac_n
+            port = int(enriched.port or DEFAULT_PORT)
+            host = enriched.host
+            if not is_discoverable_ip(str(host)):
+                _LOGGER.debug("Ignoring enriched controller %s from non-discoverable IP %s", mac_n, host)
+                self._defer_discovered_mac(mac_n)
+                return
+            _LOGGER.info(
+                "Discovered zencontrol controller %s (%s) label=%r",
+                host,
+                mac_n,
+                label,
             )
-            enriched = discovered
-
-        mac_n = normalize_mac(str(enriched.mac))
-        mac_id = normalize_mac_id(mac_n)
-        if mac_is_configured(self.hass, mac_id) or mac_id in self._hubs_by_mac:
-            return
-
-        label = (enriched.label or "").strip() or mac_n
-        port = int(enriched.port or DEFAULT_PORT)
-        host = enriched.host
-        _LOGGER.info(
-            "Discovered zencontrol controller %s (%s) label=%r",
-            host,
-            mac_n,
-            label,
-        )
-        await self.hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": "discovery"},
-            data={
-                "host": host,
-                "port": port,
-                "mac": mac_n,
-                "label": label,
-            },
-        )
+            await self.hass.config_entries.flow.async_init(
+                DOMAIN,
+                context={"source": "discovery"},
+                data={
+                    "host": host,
+                    "port": port,
+                    "mac": mac_n,
+                    "label": label,
+                },
+            )
+        finally:
+            self._pending_discovery_macs.discard(pending_key)
 

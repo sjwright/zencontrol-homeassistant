@@ -52,10 +52,21 @@ class FakeController:
 
 
 @dataclass
+class FakeIdentities:
+    """Minimal DiscoveryLog stand-in tracking deferred MACs."""
+
+    deferred_macs: list[str] = field(default_factory=list)
+
+    def defer(self, *, mac: bytes | str) -> None:
+        self.deferred_macs.append(str(mac))
+
+
+@dataclass
 class FakeZenControl:
     """ZenControl stand-in for SharedZenRuntime unit tests."""
 
     callbacks: FakeCallbacks = field(default_factory=FakeCallbacks)
+    identities: FakeIdentities = field(default_factory=FakeIdentities)
     discovered_controllers: list[DiscoveredController] = field(default_factory=list)
     controllers: list[FakeController] = field(default_factory=list)
     _by_name: dict[str, FakeController] = field(default_factory=dict)
